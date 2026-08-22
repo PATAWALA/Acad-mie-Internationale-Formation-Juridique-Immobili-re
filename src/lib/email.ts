@@ -2,24 +2,27 @@ import { Resend } from 'resend';
 
 const resend = new Resend(process.env.RESEND_API_KEY);
 const platformBaseUrl = process.env.NEXT_PUBLIC_SITE_URL || 'https://www.apiad-lobe.com';
+const loginUrl = `${platformBaseUrl}/login`;
 
+// ============================================================
+// E-mail de nouvelle soumission (pour les formateurs)
+// ============================================================
 type SendSubmissionEmailParams = {
   to: string[];
   studentName: string;
   formationTitle: string;
   moduleTitle: string;
-  submissionUrl: string; // gardé en secours, mais plus affiché directement
+  submissionUrl: string;
 };
 
 export async function sendSubmissionEmail({
   to,
   studentName,
   formationTitle,
-  moduleTitle
+  moduleTitle,
+  submissionUrl,
 }: SendSubmissionEmailParams) {
-  const correctionLink = `${platformBaseUrl}/dashboard/enseignant`;
-
-  const { error } = await resend.emails.send({
+  const { data, error } = await resend.emails.send({
     from: 'APIAD <notifications@apiad-lobe.com>',
     to,
     subject: `📝 Nouvelle soumission de ${studentName} – ${moduleTitle}`,
@@ -28,8 +31,8 @@ export async function sendSubmissionEmail({
       <p><strong>Étudiant :</strong> ${studentName}</p>
       <p><strong>Formation :</strong> ${formationTitle}</p>
       <p><strong>Module / Examen :</strong> ${moduleTitle}</p>
-      <p><a href="${correctionLink}">Accéder à l'espace de correction</a></p>
-      <p style="color:#666; font-size:12px;">Connectez-vous à votre espace enseignant pour consulter et corriger la copie.</p>
+      <p><a href="${loginUrl}">Se connecter pour corriger la copie</a></p>
+      <p style="color:#666; font-size:12px;">Après connexion, accédez à votre espace formateur pour consulter la soumission.</p>
     `,
   });
 
@@ -40,6 +43,63 @@ export async function sendSubmissionEmail({
   return true;
 }
 
+// ============================================================
+// E-mail de résultat d'évaluation (pour les étudiants)
+// ============================================================
+type SendGradingEmailParams = {
+  to: string;
+  studentName: string;
+  formationTitle: string;
+  moduleTitle: string;
+  grade: number;
+  maxScore: number;
+  status: 'PASSED' | 'FAILED';
+  feedback?: string;
+};
+
+export async function sendGradingEmail({
+  to,
+  studentName,
+  formationTitle,
+  moduleTitle,
+  grade,
+  maxScore,
+  status,
+  feedback,
+}: SendGradingEmailParams) {
+  const isPassed = status === 'PASSED';
+  const subject = `${isPassed ? '✅' : '❌'} Résultat : ${moduleTitle}`;
+  const html = `
+    <h2>Résultat de votre évaluation</h2>
+    <p><strong>Étudiant :</strong> ${studentName}</p>
+    <p><strong>Formation :</strong> ${formationTitle}</p>
+    <p><strong>Épreuve :</strong> ${moduleTitle}</p>
+    <p><strong>Note :</strong> ${grade} / ${maxScore}</p>
+    <p><strong>Statut :</strong> ${isPassed ? 'Validé ✔' : 'Non validé ✘'}</p>
+    ${feedback ? `<p><strong>Commentaire du formateur :</strong> ${feedback}</p>` : ''}
+    ${isPassed
+      ? '<p>Félicitations ! Vous pouvez accéder à la suite de votre formation.</p>'
+      : '<p>Nous vous encourageons à réviser et à repasser l’épreuve.</p>'}
+    <p><a href="${loginUrl}">Se connecter pour voir le détail</a></p>
+  `;
+
+  const { data, error } = await resend.emails.send({
+    from: 'APIAD <notifications@apiad-lobe.com>',
+    to,
+    subject,
+    html,
+  });
+
+  if (error) {
+    console.error('Erreur envoi email de correction:', error);
+    return false;
+  }
+  return true;
+}
+
+// ============================================================
+// E-mail de nouvelle preuve de paiement (pour l'admin)
+// ============================================================
 type SendPaymentReceivedEmailParams = {
   to: string;
   studentName: string;
@@ -53,9 +113,7 @@ export async function sendPaymentReceivedEmail({
   formationTitle,
   amount,
 }: SendPaymentReceivedEmailParams) {
-  const adminLink = `${platformBaseUrl}/dashboard/admin`;
-
-  const { error } = await resend.emails.send({
+  const { data, error } = await resend.emails.send({
     from: 'APIAD <notifications@apiad-lobe.com>',
     to,
     subject: `🔔 Nouvelle preuve de paiement de ${studentName}`,
@@ -64,7 +122,8 @@ export async function sendPaymentReceivedEmail({
       <p><strong>Étudiant :</strong> ${studentName}</p>
       <p><strong>Formation :</strong> ${formationTitle}</p>
       <p><strong>Montant :</strong> ${amount.toLocaleString()} FCFA</p>
-      <p><a href="${adminLink}">Accéder à l'espace admin pour valider</a></p>
+      <p><a href="${loginUrl}">Se connecter pour valider</a></p>
+      <p style="color:#666; font-size:12px;">Accédez à votre espace admin après connexion.</p>
     `,
   });
 
@@ -75,6 +134,9 @@ export async function sendPaymentReceivedEmail({
   return true;
 }
 
+// ============================================================
+// E-mail de paiement validé (pour l'étudiant)
+// ============================================================
 type SendPaymentValidatedEmailParams = {
   to: string;
   studentName: string;
@@ -88,9 +150,7 @@ export async function sendPaymentValidatedEmail({
   formationTitle,
   amount,
 }: SendPaymentValidatedEmailParams) {
-  const studentLink = `${platformBaseUrl}/dashboard/etudiant`;
-
-  const {error } = await resend.emails.send({
+  const { data, error } = await resend.emails.send({
     from: 'APIAD <notifications@apiad-lobe.com>',
     to,
     subject: `✅ Paiement validé - ${formationTitle}`,
@@ -99,7 +159,7 @@ export async function sendPaymentValidatedEmail({
       <p>Bonjour ${studentName},</p>
       <p>Votre paiement pour la formation <strong>${formationTitle}</strong> (${amount.toLocaleString()} FCFA) a été validé.</p>
       <p>Vous pouvez dès maintenant accéder à votre formation.</p>
-      <p><a href="${studentLink}">Accéder à mon espace étudiant</a></p>
+      <p><a href="${loginUrl}">Se connecter pour accéder à votre formation</a></p>
     `,
   });
 
