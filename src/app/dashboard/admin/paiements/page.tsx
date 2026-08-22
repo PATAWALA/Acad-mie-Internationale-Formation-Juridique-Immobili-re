@@ -73,70 +73,77 @@ export default function PaiementsPage() {
   }, [authorized, fetchPendingPayments]);
 
   const handleValidate = async (enrollmentId: number) => {
-    if (!confirm("Valider ce paiement ? L'étudiant aura immédiatement accès à la formation.")) return;
-    setProcessingId(enrollmentId);
+  if (!confirm("Valider ce paiement ? L'étudiant aura immédiatement accès à la formation.")) return;
+  setProcessingId(enrollmentId);
 
-    const payment = pendingPayments.find(p => p.id === enrollmentId);
-    if (!payment) {
-      alert('Paiement introuvable dans la liste.');
-      setProcessingId(null);
-      return;
-    }
-
-    const amount = payment.remaining_balance || 0;
-    const studentId = payment.student_id;
-
-    console.log('✅ Validation du paiement', { enrollmentId, studentId, amount });
-
-    // 1. Mettre à jour l'enrollment
-    const { error: enrollError } = await supabase
-      .from('enrollments')
-      .update({
-        payment_status: 'PAID',
-        amount_paid: amount,
-        remaining_balance: 0,
-      })
-      .eq('id', enrollmentId);
-
-    if (enrollError) {
-      alert('Erreur enrollment : ' + enrollError.message);
-      setProcessingId(null);
-      return;
-    }
-
-    console.log('✅ Enrollment mis à jour');
-
-    // 2. Mettre à jour le profil de l'étudiant
-    if (studentId) {
-      const { error: profileError } = await supabase
-        .from('profiles')
-        .update({ status: 'PAID' })
-        .eq('id', studentId);
-
-      if (profileError) {
-        console.error('❌ Erreur profil :', profileError.message);
-      } else {
-        console.log('✅ Profil étudiant mis à jour (status = PAID)');
-      }
-    } else {
-      console.warn('⚠️ Aucun student_id trouvé pour cet enrollment');
-    }
-
-    // 3. Envoyer une notification
-    if (studentId) {
-      await supabase.from('notifications').insert({
-        user_id: studentId,
-        title: 'Paiement validé',
-        message: 'Votre paiement a été validé. Vous avez maintenant accès à votre formation.',
-        type: 'PAYMENT_VALIDATED',
-      });
-      console.log('✅ Notification envoyée');
-    }
-
-    // 4. Rafraîchir la liste
-    await fetchPendingPayments();
+  const payment = pendingPayments.find(p => p.id === enrollmentId);
+  if (!payment) {
+    alert('Paiement introuvable dans la liste.');
     setProcessingId(null);
-  };
+    return;
+  }
+
+  const amount = payment.remaining_balance || 0;
+  const studentId = payment.student_id;
+
+  console.log('✅ Validation du paiement', { enrollmentId, studentId, amount });
+
+  // 1. Mettre à jour l'enrollment
+  const { error: enrollError } = await supabase
+    .from('enrollments')
+    .update({
+      payment_status: 'PAID',
+      amount_paid: amount,
+      remaining_balance: 0,
+    })
+    .eq('id', enrollmentId);
+
+  if (enrollError) {
+    alert('Erreur enrollment : ' + enrollError.message);
+    setProcessingId(null);
+    return;
+  }
+
+  console.log('✅ Enrollment mis à jour');
+
+  // 2. Mettre à jour le profil de l'étudiant
+  if (studentId) {
+    const { error: profileError } = await supabase
+      .from('profiles')
+      .update({ status: 'PAID' })
+      .eq('id', studentId);
+
+    if (profileError) {
+      console.error('❌ Erreur profil :', profileError.message);
+    } else {
+      console.log('✅ Profil étudiant mis à jour (status = PAID)');
+    }
+  } else {
+    console.warn('⚠️ Aucun student_id trouvé pour cet enrollment');
+  }
+
+  // 3. Envoyer une notification interne
+  if (studentId) {
+    await supabase.from('notifications').insert({
+      user_id: studentId,
+      title: 'Paiement validé',
+      message: 'Votre paiement a été validé. Vous avez maintenant accès à votre formation.',
+      type: 'PAYMENT_VALIDATED',
+    });
+    console.log('✅ Notification envoyée');
+  }
+
+  // 📧 Envoyer un e-mail à l'étudiant
+  await fetch('/api/send-payment-validated-email', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ enrollmentId }),
+  });
+
+  // 4. Rafraîchir la liste
+  await fetchPendingPayments();
+  setProcessingId(null);
+};
 
   const handleReject = async (enrollmentId: number) => {
     if (!confirm('Rejeter cette preuve de paiement ?')) return;

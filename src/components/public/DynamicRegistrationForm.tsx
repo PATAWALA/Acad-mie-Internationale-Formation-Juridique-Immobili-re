@@ -9,7 +9,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { 
   Eye, EyeOff, ArrowRight, ArrowLeft, Check, 
   GraduationCap, User, Phone, Mail, Lock, 
-  CreditCard, Sparkles, TrendingUp, Shield,
+  CreditCard, Sparkles, Shield,
   ChevronRight, Loader2
 } from 'lucide-react';
 import { formatEUR } from '@/lib/currency';

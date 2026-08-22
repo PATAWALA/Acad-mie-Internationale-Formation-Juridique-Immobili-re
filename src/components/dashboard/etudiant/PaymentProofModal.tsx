@@ -84,36 +84,49 @@ export default function PaymentProofModal({
   };
 
   const handleSubmit = async () => {
-    if (!file) {
-      setError('Veuillez choisir un fichier.');
-      return;
+  if (!file) {
+    setError('Veuillez choisir un fichier.');
+    return;
+  }
+
+  setLoading(true);
+  setError('');
+
+  try {
+    const receiptUrl = await uploadReceipt();
+    if (!receiptUrl) throw new Error("Échec de l'upload.");
+
+    const { error: updateError } = await supabase
+      .from('enrollments')
+      .update({ receipt_url: receiptUrl })
+      .eq('id', enrollmentId);
+
+    if (updateError) throw updateError;
+
+    // 📧 Notifier l'admin de la nouvelle preuve
+    const { data: { user } } = await supabase.auth.getUser();
+    if (user) {
+      await fetch('/api/send-payment-received-email', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          studentId: user.id,
+          enrollmentId,
+        }),
+      });
     }
 
-    setLoading(true);
-    setError('');
-
-    try {
-      const receiptUrl = await uploadReceipt();
-      if (!receiptUrl) throw new Error("Échec de l'upload.");
-
-      const { error: updateError } = await supabase
-        .from('enrollments')
-        .update({ receipt_url: receiptUrl })
-        .eq('id', enrollmentId);
-
-      if (updateError) throw updateError;
-
-      setSuccess(true);
-      setTimeout(() => {
-        handleClose();
-        window.location.reload();
-      }, 2000);
-    } catch (err: any) {
-      setError(err.message || 'Une erreur est survenue.');
-    } finally {
-      setLoading(false);
-    }
-  };
+    setSuccess(true);
+    setTimeout(() => {
+      handleClose();
+      window.location.reload();
+    }, 2000);
+  } catch (err: any) {
+    setError(err.message || 'Une erreur est survenue.');
+  } finally {
+    setLoading(false);
+  }
+};
 
   if (!isOpen) return null;
 
