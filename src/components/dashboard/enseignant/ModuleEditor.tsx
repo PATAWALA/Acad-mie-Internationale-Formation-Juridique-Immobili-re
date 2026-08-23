@@ -716,54 +716,56 @@ export default function ModuleEditor({ module, onUpdate }: ModuleEditorProps) {
   };
 
   const handleAddExam = async () => {
-    if (!examTitle.trim()) return;
-    let fullDescription = examDescription.trim() || '';
-    if (examImages.length > 0) {
-      fullDescription += '\n\n📷 DOCUMENTS IMAGES :\n';
-      examImages.forEach((url, i) => {
-        fullDescription += `Image ${i + 1}: ${url}\n`;
-      });
-    }
-    if (examFiles.length > 0) {
-      fullDescription += '\n📄 DOCUMENTS PDF :\n';
-      examFiles.forEach((url, i) => {
-        fullDescription += `PDF ${i + 1}: ${url}\n`;
-      });
-    }
+  if (!examTitle.trim()) return;
+  // Convertir la description brute en HTML
+  let fullDescription = textToHtml(examDescription.trim());
+  
+  if (examImages.length > 0) {
+    fullDescription += '\n\n📷 DOCUMENTS IMAGES :\n';
+    examImages.forEach((url, i) => {
+      fullDescription += `Image ${i + 1}: ${url}\n`;
+    });
+  }
+  if (examFiles.length > 0) {
+    fullDescription += '\n📄 DOCUMENTS PDF :\n';
+    examFiles.forEach((url, i) => {
+      fullDescription += `PDF ${i + 1}: ${url}\n`;
+    });
+  }
 
-    if (editingExam) {
-      const { error } = await supabase
-        .from('assessments')
-        .update({ title: examTitle, description: fullDescription.trim() || null })
-        .eq('id', editingExam.id);
-      if (!error) {
-        setShowAddExam(false);
-        setEditingExam(null);
-        setExamTitle('');
-        setExamDescription('');
-        setExamImages([]);
-        setExamFiles([]);
-      }
-    } else {
-      const { error } = await supabase.from('assessments').insert({
-        module_id: module.id,
-        course_id: module.course_id,
-        title: examTitle,
-        description: fullDescription.trim() || null,
-        type: 'EXAM',
-      });
-      if (!error) {
-        setShowAddExam(false);
-        setEditingExam(null);
-        setExamTitle('');
-        setExamDescription('');
-        setExamImages([]);
-        setExamFiles([]);
-      }
+  if (editingExam) {
+    const { error } = await supabase
+      .from('assessments')
+      .update({ title: examTitle, description: fullDescription.trim() || null })
+      .eq('id', editingExam.id);
+    if (!error) {
+      setShowAddExam(false);
+      setEditingExam(null);
+      setExamTitle('');
+      setExamDescription('');
+      setExamImages([]);
+      setExamFiles([]);
     }
-    fetchData();
-    onUpdate();
-  };
+  } else {
+    const { error } = await supabase.from('assessments').insert({
+      module_id: module.id,
+      course_id: module.course_id,
+      title: examTitle,
+      description: fullDescription.trim() || null,
+      type: 'EXAM',
+    });
+    if (!error) {
+      setShowAddExam(false);
+      setEditingExam(null);
+      setExamTitle('');
+      setExamDescription('');
+      setExamImages([]);
+      setExamFiles([]);
+    }
+  }
+  fetchData();
+  onUpdate();
+};
 
   const handleDeleteExam = async (id: string) => {
     if (!confirm('Supprimer cet examen ?')) return;
@@ -1016,7 +1018,7 @@ export default function ModuleEditor({ module, onUpdate }: ModuleEditorProps) {
               {examDescription && (
                 <div className="p-3 bg-slate-900/80 border border-slate-700 rounded-lg">
                   <p className="text-xs text-slate-400 mb-2">Aperçu :</p>
-                  <HtmlContentViewer content={examDescription} />
+                  <HtmlContentViewer content={textToHtml(examDescription)} />
                 </div>
               )}
               <div className="space-y-2">
