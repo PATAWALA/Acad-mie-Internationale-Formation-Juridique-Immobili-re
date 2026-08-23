@@ -20,9 +20,8 @@ export async function sendSubmissionEmail({
   studentName,
   formationTitle,
   moduleTitle,
-  submissionUrl,
 }: SendSubmissionEmailParams) {
-  const { data, error } = await resend.emails.send({
+  const {  error } = await resend.emails.send({
     from: 'APIAD <notifications@apiad-lobe.com>',
     to,
     subject: `📝 Nouvelle soumission de ${studentName} – ${moduleTitle}`,
@@ -83,7 +82,7 @@ export async function sendGradingEmail({
     <p><a href="${loginUrl}">Se connecter pour voir le détail</a></p>
   `;
 
-  const { data, error } = await resend.emails.send({
+  const {error } = await resend.emails.send({
     from: 'APIAD <notifications@apiad-lobe.com>',
     to,
     subject,
@@ -113,7 +112,7 @@ export async function sendPaymentReceivedEmail({
   formationTitle,
   amount,
 }: SendPaymentReceivedEmailParams) {
-  const { data, error } = await resend.emails.send({
+  const { error } = await resend.emails.send({
     from: 'APIAD <notifications@apiad-lobe.com>',
     to,
     subject: `🔔 Nouvelle preuve de paiement de ${studentName}`,
@@ -150,7 +149,7 @@ export async function sendPaymentValidatedEmail({
   formationTitle,
   amount,
 }: SendPaymentValidatedEmailParams) {
-  const { data, error } = await resend.emails.send({
+  const {error } = await resend.emails.send({
     from: 'APIAD <notifications@apiad-lobe.com>',
     to,
     subject: `✅ Paiement validé - ${formationTitle}`,

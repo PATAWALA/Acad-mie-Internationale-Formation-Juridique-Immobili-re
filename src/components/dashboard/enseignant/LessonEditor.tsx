@@ -15,9 +15,7 @@ import {
   X,
   ExternalLink,
   GripVertical,
-  HelpCircle,
-  BookOpen,
-  Wrench,
+  HelpCircle
 } from 'lucide-react';
 
 interface Props {

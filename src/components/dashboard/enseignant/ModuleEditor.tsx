@@ -7,7 +7,7 @@ import { cn } from '@/lib/utils';
 import {
   BookOpen, Wrench, GraduationCap, Plus, Trash2, HelpCircle,
   FileText, Video, FileArchive, Link2, X, Upload, Loader2, Pencil,
-  ListChecks
+  ListChecks, Save
 } from 'lucide-react';
 import HtmlContentViewer from '../../HtmlContentViewer';
 import { textToHtml } from '@/lib/textToHtml';
@@ -21,17 +21,70 @@ interface ModuleEditorProps {
 
 type LessonType = 'TEXT' | 'VIDEO' | 'PDF' | 'LINK' | 'QUIZ';
 
+// Types pour les données
+interface Lesson {
+  id: string;
+  module_id: string;
+  title: string;
+  content_type: LessonType;
+  content_url?: string | null;
+  content_body?: string | null;
+  category: 'THEORIQUE' | 'PRATIQUE';
+  position: number;
+}
+
+interface TPOption {
+  id?: string;
+  option_text: string;
+  is_correct: boolean | null; // Supabase peut renvoyer null
+  position: number;
+}
+
+interface TPQuestion {
+  id?: string;
+  question_text: string;
+  position: number;
+  options?: TPOption[];
+}
+
+// Type pour les questions locales dans la modale TP (avec options A, B, C, D et réponse correcte)
+interface TpQuestionDraft {
+  id?: string;
+  question_text: string;
+  optionA: string;
+  optionB: string;
+  optionC: string;
+  optionD: string;
+  correct: 'A' | 'B' | 'C' | 'D';
+}
+
+interface QuizQuestion {
+  id: number;
+  lesson_id: string;
+  question: string;
+  option_a: string;
+  option_b: string;
+  option_c: string;
+  option_d: string;
+  correct_answer: 'A' | 'B' | 'C' | 'D';
+  position: number;
+}
+
 export default function ModuleEditor({ module, onUpdate }: ModuleEditorProps) {
   const supabase = createClientComponent();
   const [activeTab, setActiveTab] = useState<'theoretical' | 'practical' | 'exams'>('theoretical');
 
-  // Données
-  const [lessons, setLessons] = useState<any[]>([]);
+  // Données principales
+  const [lessons, setLessons] = useState<Lesson[]>([]);
   const [assessments, setAssessments] = useState<any[]>([]);
-  const [quizQuestions, setQuizQuestions] = useState<any[]>([]);
+  const [quizQuestions, setQuizQuestions] = useState<QuizQuestion[]>([]);
 
-  // Formulaire leçon théorique / création QCM
+  // Données TP (questions et options par lesson_id)
+  const [tpData, setTpData] = useState<Record<string, TPQuestion[]>>({});
+
+  // Formulaire leçon (création + édition)
   const [showAddLesson, setShowAddLesson] = useState(false);
+  const [editingLesson, setEditingLesson] = useState<Lesson | null>(null);
   const [lessonType, setLessonType] = useState<LessonType>('TEXT');
   const [lessonTitle, setLessonTitle] = useState('');
   const [lessonUrl, setLessonUrl] = useState('');
@@ -48,7 +101,8 @@ export default function ModuleEditor({ module, onUpdate }: ModuleEditorProps) {
   const [uploadingExamFile, setUploadingExamFile] = useState(false);
 
   // Modale QCM
-  const [activeQuizLesson, setActiveQuizLesson] = useState<any | null>(null);
+  const [activeQuizLesson, setActiveQuizLesson] = useState<Lesson | null>(null);
+  const [editingQuizQuestion, setEditingQuizQuestion] = useState<QuizQuestion | null>(null);
   const [questionText, setQuestionText] = useState('');
   const [optionA, setOptionA] = useState('');
   const [optionB, setOptionB] = useState('');
@@ -56,25 +110,39 @@ export default function ModuleEditor({ module, onUpdate }: ModuleEditorProps) {
   const [optionD, setOptionD] = useState('');
   const [correctAnswer, setCorrectAnswer] = useState<'A' | 'B' | 'C' | 'D'>('A');
 
-  // Modale TP
+  // Modale TP (création + édition)
   const [showTpModal, setShowTpModal] = useState(false);
+  const [editingTpLesson, setEditingTpLesson] = useState<Lesson | null>(null);
   const [tpTitle, setTpTitle] = useState('');
   const [tpStatement, setTpStatement] = useState('');
-  const [tpQuestions, setTpQuestions] = useState<any[]>([]);
+  const [tpQuestions, setTpQuestions] = useState<TpQuestionDraft[]>([]);
   const [tpQuestionText, setTpQuestionText] = useState('');
   const [tpOptionA, setTpOptionA] = useState('');
   const [tpOptionB, setTpOptionB] = useState('');
   const [tpOptionC, setTpOptionC] = useState('');
   const [tpOptionD, setTpOptionD] = useState('');
   const [tpCorrectAnswer, setTpCorrectAnswer] = useState<'A' | 'B' | 'C' | 'D'>('A');
+  const [editingTpQuestionIndex, setEditingTpQuestionIndex] = useState<number | null>(null);
 
+  // Chargement initial des leçons et assessments
   const fetchData = useCallback(async () => {
     const { data: l } = await supabase
       .from('lessons')
       .select('id, title, content_type, content_url, content_body, category, position')
       .eq('module_id', module.id)
       .order('position', { ascending: true });
-    if (l) setLessons(l);
+    if (l) {
+      setLessons(l as Lesson[]);
+      // Charger les questions TP pour les leçons PRATIQUE non QUIZ
+      const practicalIds = l
+        .filter((lesson: any) => lesson.category === 'PRATIQUE' && lesson.content_type !== 'QUIZ')
+        .map((lesson: any) => lesson.id);
+      if (practicalIds.length > 0) {
+        await fetchTpData(practicalIds);
+      } else {
+        setTpData({});
+      }
+    }
 
     const { data: a } = await supabase
       .from('assessments')
@@ -83,13 +151,48 @@ export default function ModuleEditor({ module, onUpdate }: ModuleEditorProps) {
     if (a) setAssessments(a);
   }, [supabase, module.id]);
 
+  // Récupère les questions et options pour une liste de leçons TP
+const fetchTpData = useCallback(async (lessonIds: string[]) => {
+  const newTpData: Record<string, TPQuestion[]> = {};
+  for (const lessonId of lessonIds) {
+    const { data: questions } = await supabase
+      .from('tp_questions')
+      .select('*')
+      .eq('lesson_id', lessonId)
+      .order('position', { ascending: true });
+    if (questions) {
+      const questionsWithOptions: TPQuestion[] = [];
+      for (const q of questions) {
+        const { data: options } = await supabase
+          .from('tp_options')
+          .select('*')
+          .eq('tp_question_id', q.id)
+          .order('position', { ascending: true });
+        questionsWithOptions.push({
+          id: q.id,
+          question_text: q.question_text,
+          position: q.position ?? 0, // normalisation éventuelle (si q.position peut être null)
+          options: (options || []).map(opt => ({
+            id: opt.id,
+            option_text: opt.option_text,
+            is_correct: Boolean(opt.is_correct),
+            position: opt.position ?? 0, // ✅ Correction : fournir un nombre par défaut
+          })),
+        });
+      }
+      newTpData[lessonId] = questionsWithOptions;
+    }
+  }
+  setTpData(newTpData);
+}, [supabase]);
+
   const fetchQuizQuestions = useCallback(async (lessonId: string) => {
     const { data } = await supabase
       .from('quiz_questions')
       .select('*')
       .eq('lesson_id', lessonId)
       .order('position', { ascending: true });
-    if (data) setQuizQuestions(data);
+    if (data) setQuizQuestions(data as QuizQuestion[]);
   }, [supabase]);
 
   useEffect(() => {
@@ -124,6 +227,7 @@ export default function ModuleEditor({ module, onUpdate }: ModuleEditorProps) {
     return html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
   };
 
+  // Upload PDF pour leçons
   const handlePdfUpload = async (file: File) => {
     if (!file) return;
     setUploadingPdf(true);
@@ -144,6 +248,7 @@ export default function ModuleEditor({ module, onUpdate }: ModuleEditorProps) {
     setUploadingPdf(false);
   };
 
+  // Upload fichiers pour examen
   const handleExamFileUpload = async (file: File) => {
     if (!file) return;
     setUploadingExamFile(true);
@@ -168,6 +273,7 @@ export default function ModuleEditor({ module, onUpdate }: ModuleEditorProps) {
     setUploadingExamFile(false);
   };
 
+  // ----- Gestion des examens -----
   const handleEditExam = (exam: any) => {
     setEditingExam(exam);
     setExamTitle(exam.title);
@@ -229,8 +335,32 @@ export default function ModuleEditor({ module, onUpdate }: ModuleEditorProps) {
     onUpdate();
   };
 
-  // Gestion des leçons (théorique ou QCM)
-  const handleAddTheoreticalLesson = async () => {
+  // ----- Gestion des leçons (théorique / QCM) -----
+  const handleEditTheoreticalLesson = (lesson: Lesson) => {
+    setEditingLesson(lesson);
+    setLessonTitle(lesson.title);
+    setLessonType(lesson.content_type);
+    if (lesson.content_type === 'TEXT') {
+      // Convertir le HTML en texte brut approximatif (on garde simple)
+      setLessonBodyRaw(stripHtml(lesson.content_body || ''));
+      setLessonUrl('');
+    } else {
+      setLessonUrl(lesson.content_url || '');
+      setLessonBodyRaw('');
+    }
+    setShowAddLesson(true);
+  };
+
+  const resetLessonForm = () => {
+    setEditingLesson(null);
+    setLessonTitle('');
+    setLessonUrl('');
+    setLessonBodyRaw('');
+    setLessonType('TEXT');
+    setShowAddLesson(false);
+  };
+
+  const handleSaveLesson = async () => {
     if (!lessonTitle.trim()) return;
     if (lessonType === 'PDF' && !lessonUrl) {
       alert('Veuillez télécharger un fichier PDF.');
@@ -244,78 +374,147 @@ export default function ModuleEditor({ module, onUpdate }: ModuleEditorProps) {
         ? quizLessons.length + 1
         : practicalLessons.length + 1;
 
-    const { data, error } = await supabase.from('lessons').insert({
-      module_id: module.id,
-      title: lessonTitle,
-      content_type: lessonType,
-      content_url: lessonUrl.trim() || null,
-      content_body: contentBody,
-      category,
-      position,
-    }).select('*').single();
+    if (editingLesson) {
+      // Mise à jour
+      const { error } = await supabase
+        .from('lessons')
+        .update({
+          title: lessonTitle,
+          content_type: lessonType,
+          content_url: lessonUrl.trim() || null,
+          content_body: contentBody,
+        })
+        .eq('id', editingLesson.id);
+      if (error) {
+        alert('Erreur de mise à jour : ' + error.message);
+        return;
+      }
+    } else {
+      // Insertion
+      const { data, error } = await supabase.from('lessons').insert({
+        module_id: module.id,
+        title: lessonTitle,
+        content_type: lessonType,
+        content_url: lessonUrl.trim() || null,
+        content_body: contentBody,
+        category,
+        position,
+      }).select('*').single();
 
-    if (error) {
-      alert('Erreur: ' + error.message);
-      return;
+      if (error) {
+        alert('Erreur: ' + error.message);
+        return;
+      }
+
+      if (lessonType === 'QUIZ' && data) {
+        setActiveQuizLesson(data as Lesson);
+      }
     }
 
-    setLessonTitle('');
-    setLessonUrl('');
-    setLessonBodyRaw('');
-    setLessonType('TEXT');
-    setShowAddLesson(false);
-
-    if (lessonType === 'QUIZ' && data) {
-      setActiveQuizLesson(data);
-    }
+    resetLessonForm();
     fetchData();
     onUpdate();
   };
 
   const cleanOption = (text: string) => {
-  return text.replace(/\s*\([^)]*Bonne réponse[^)]*\)/gi, '');
-};
+    return text.replace(/\s*\([^)]*Bonne réponse[^)]*\)/gi, '');
+  };
 
+  const handleDeleteLesson = async (lessonId: string) => {
+    if (!confirm('Supprimer cette leçon ?')) return;
+    // Si c'est un QCM, supprimer aussi ses questions
+    if (lessons.find(l => l.id === lessonId)?.content_type === 'QUIZ') {
+      await supabase.from('quiz_questions').delete().eq('lesson_id', lessonId);
+    }
+    // Si c'est un TP, supprimer questions et options
+    if (lessons.find(l => l.id === lessonId)?.category === 'PRATIQUE' && lessons.find(l => l.id === lessonId)?.content_type !== 'QUIZ') {
+      await handleDeleteTp(lessonId);
+      return;
+    }
+    await supabase.from('lessons').delete().eq('id', lessonId);
+    fetchData();
+    onUpdate();
+  };
+
+  // ----- Gestion des QCM -----
   const handleAddQuizQuestion = async () => {
-  const cleanedQuestion = questionText.trim();
-  const cleanedA = cleanOption(optionA.trim());
-  const cleanedB = cleanOption(optionB.trim());
-  const cleanedC = cleanOption(optionC.trim());
-  const cleanedD = cleanOption(optionD.trim());
+    const cleanedQuestion = questionText.trim();
+    const cleanedA = cleanOption(optionA.trim());
+    const cleanedB = cleanOption(optionB.trim());
+    const cleanedC = cleanOption(optionC.trim());
+    const cleanedD = cleanOption(optionD.trim());
 
-  if (!cleanedQuestion || !activeQuizLesson) return;
-  if (!cleanedA || !cleanedB || !cleanedC || !cleanedD) {
-    alert('Veuillez remplir les 4 options.');
-    return;
-  }
+    if (!cleanedQuestion || !activeQuizLesson) return;
+    if (!cleanedA || !cleanedB || !cleanedC || !cleanedD) {
+      alert('Veuillez remplir les 4 options.');
+      return;
+    }
 
-  const { error } = await supabase.from('quiz_questions').insert({
-    lesson_id: activeQuizLesson.id,
-    question: cleanedQuestion,
-    option_a: cleanedA,
-    option_b: cleanedB,
-    option_c: cleanedC,
-    option_d: cleanedD,
-    correct_answer: correctAnswer,
-    position: quizQuestions.length + 1,
-  });
+    if (editingQuizQuestion) {
+      // Mise à jour
+      const { error } = await supabase
+        .from('quiz_questions')
+        .update({
+          question: cleanedQuestion,
+          option_a: cleanedA,
+          option_b: cleanedB,
+          option_c: cleanedC,
+          option_d: cleanedD,
+          correct_answer: correctAnswer,
+        })
+        .eq('id', editingQuizQuestion.id);
+      if (!error) {
+        setEditingQuizQuestion(null);
+        resetQuizFormFields();
+        fetchQuizQuestions(activeQuizLesson.id);
+        onUpdate();
+      }
+    } else {
+      // Insertion
+      const { error } = await supabase.from('quiz_questions').insert({
+        lesson_id: activeQuizLesson.id,
+        question: cleanedQuestion,
+        option_a: cleanedA,
+        option_b: cleanedB,
+        option_c: cleanedC,
+        option_d: cleanedD,
+        correct_answer: correctAnswer,
+        position: quizQuestions.length + 1,
+      });
 
-  if (!error) {
+      if (!error) {
+        resetQuizFormFields();
+        fetchQuizQuestions(activeQuizLesson.id);
+        onUpdate();
+      }
+    }
+  };
+
+  const resetQuizFormFields = () => {
     setQuestionText('');
     setOptionA('');
     setOptionB('');
     setOptionC('');
     setOptionD('');
     setCorrectAnswer('A');
-    fetchQuizQuestions(activeQuizLesson.id);
-    onUpdate();
-  }
-};
+    setEditingQuizQuestion(null);
+  };
+
+  const handleEditQuizQuestion = (q: QuizQuestion) => {
+    setEditingQuizQuestion(q);
+    setQuestionText(q.question);
+    setOptionA(q.option_a);
+    setOptionB(q.option_b);
+    setOptionC(q.option_c);
+    setOptionD(q.option_d);
+    setCorrectAnswer(q.correct_answer);
+  };
 
   const handleDeleteQuestion = async (id: number) => {
     if (!confirm('Supprimer cette question ?')) return;
     await supabase.from('quiz_questions').delete().eq('id', id);
     if (activeQuizLesson) fetchQuizQuestions(activeQuizLesson.id);
+    onUpdate();
   };
 
   const handleDeleteQuiz = async (lessonId: string) => {
@@ -326,94 +525,238 @@ export default function ModuleEditor({ module, onUpdate }: ModuleEditorProps) {
     onUpdate();
   };
 
+  // ----- Gestion des TP -----
+  const openTpModalForCreation = () => {
+    setEditingTpLesson(null);
+    setTpTitle('');
+    setTpStatement('');
+    setTpQuestions([]);
+    setEditingTpQuestionIndex(null);
+    setShowTpModal(true);
+  };
+
+  const openTpModalForEditing = async (lesson: Lesson) => {
+    setEditingTpLesson(lesson);
+    setTpTitle(lesson.title);
+    setTpStatement(stripHtml(lesson.content_body || '')); // On récupère le texte brut pour l'édition
+    // Charger les questions existantes
+    const questions = tpData[lesson.id] || [];
+    const draftQuestions: TpQuestionDraft[] = questions.map(q => {
+      const options = q.options || [];
+      const correctIndex = options.findIndex(o => o.is_correct);
+      const correctLetter = correctIndex >= 0 ? (['A', 'B', 'C', 'D'][correctIndex] as 'A' | 'B' | 'C' | 'D') : 'A';
+      return {
+        id: q.id,
+        question_text: q.question_text,
+        optionA: options[0]?.option_text || '',
+        optionB: options[1]?.option_text || '',
+        optionC: options[2]?.option_text || '',
+        optionD: options[3]?.option_text || '',
+        correct: correctLetter,
+      };
+    });
+    setTpQuestions(draftQuestions);
+    setEditingTpQuestionIndex(null);
+    setShowTpModal(true);
+  };
+
+  const handleAddTpQuestion = () => {
+    const cleanedQuestion = tpQuestionText.trim();
+    const cleanedA = cleanOption(tpOptionA.trim());
+    const cleanedB = cleanOption(tpOptionB.trim());
+    const cleanedC = cleanOption(tpOptionC.trim());
+    const cleanedD = cleanOption(tpOptionD.trim());
+
+    if (!cleanedQuestion || !cleanedA || !cleanedB || !cleanedC || !cleanedD) {
+      alert('Veuillez remplir la question et les 4 propositions.');
+      return;
+    }
+
+    const newQuestion: TpQuestionDraft = {
+      question_text: cleanedQuestion,
+      optionA: cleanedA,
+      optionB: cleanedB,
+      optionC: cleanedC,
+      optionD: cleanedD,
+      correct: tpCorrectAnswer,
+    };
+
+    if (editingTpQuestionIndex !== null) {
+      // Mise à jour d'une question locale
+      setTpQuestions(prev => {
+        const updated = [...prev];
+        updated[editingTpQuestionIndex] = {
+          ...updated[editingTpQuestionIndex],
+          ...newQuestion,
+        };
+        return updated;
+      });
+      setEditingTpQuestionIndex(null);
+    } else {
+      // Ajout
+      setTpQuestions(prev => [...prev, newQuestion]);
+    }
+
+    // Réinitialiser le formulaire de question
+    setTpQuestionText('');
+    setTpOptionA('');
+    setTpOptionB('');
+    setTpOptionC('');
+    setTpOptionD('');
+    setTpCorrectAnswer('A');
+  };
+
+  const handleEditTpQuestion = (index: number) => {
+    const q = tpQuestions[index];
+    setTpQuestionText(q.question_text);
+    setTpOptionA(q.optionA);
+    setTpOptionB(q.optionB);
+    setTpOptionC(q.optionC);
+    setTpOptionD(q.optionD);
+    setTpCorrectAnswer(q.correct);
+    setEditingTpQuestionIndex(index);
+  };
+
+  const handleDeleteTpQuestion = (index: number) => {
+    if (!confirm('Supprimer cette question du TP ?')) return;
+    setTpQuestions(prev => prev.filter((_, i) => i !== index));
+    if (editingTpQuestionIndex === index) {
+      setEditingTpQuestionIndex(null);
+      setTpQuestionText('');
+      setTpOptionA('');
+      setTpOptionB('');
+      setTpOptionC('');
+      setTpOptionD('');
+      setTpCorrectAnswer('A');
+    }
+  };
+
   const handleSaveTp = async () => {
     if (!tpTitle.trim() || !tpStatement.trim()) return;
     if (tpQuestions.length === 0) {
       alert('Ajoutez au moins une question au TP.');
       return;
     }
-    const { data: tpLesson, error: tpLessonError } = await supabase.from('lessons').insert({
-      module_id: module.id,
-      title: tpTitle,
-      content_type: 'TEXT',
-      content_body: textToHtml(tpStatement),
-      category: 'PRATIQUE',
-      position: practicalLessons.length + 1,
-    }).select('*').single();
 
-    if (tpLessonError || !tpLesson) {
-      alert('Erreur création TP : ' + (tpLessonError?.message || 'inconnue'));
-      return;
-    }
+    if (editingTpLesson) {
+      // Mise à jour du TP existant
+      const { error: lessonUpdateError } = await supabase
+        .from('lessons')
+        .update({
+          title: tpTitle,
+          content_body: textToHtml(tpStatement),
+        })
+        .eq('id', editingTpLesson.id);
+      if (lessonUpdateError) {
+        alert('Erreur mise à jour TP : ' + lessonUpdateError.message);
+        return;
+      }
 
-    for (let i = 0; i < tpQuestions.length; i++) {
-      const q = tpQuestions[i];
-      const { data: questionData, error: questionError } = await supabase.from('tp_questions').insert({
-        lesson_id: tpLesson.id,
-        question_text: q.question,
-        position: i + 1,
+      // Supprimer les anciennes questions et options
+      const { data: existingQuestions } = await supabase
+        .from('tp_questions')
+        .select('id')
+        .eq('lesson_id', editingTpLesson.id);
+      if (existingQuestions && existingQuestions.length > 0) {
+        const questionIds = existingQuestions.map(q => q.id);
+        await supabase.from('tp_options').delete().in('tp_question_id', questionIds);
+        await supabase.from('tp_questions').delete().eq('lesson_id', editingTpLesson.id);
+      }
+
+      // Insérer les nouvelles questions et options
+      for (let i = 0; i < tpQuestions.length; i++) {
+        const q = tpQuestions[i];
+        const { data: questionData, error: questionError } = await supabase.from('tp_questions').insert({
+          lesson_id: editingTpLesson.id,
+          question_text: q.question_text,
+          position: i + 1,
+        }).select('*').single();
+
+        if (questionError || !questionData) {
+          alert('Erreur ajout question TP');
+          continue;
+        }
+
+        const options = [
+          { text: q.optionA, isCorrect: q.correct === 'A' },
+          { text: q.optionB, isCorrect: q.correct === 'B' },
+          { text: q.optionC, isCorrect: q.correct === 'C' },
+          { text: q.optionD, isCorrect: q.correct === 'D' },
+        ];
+
+        for (let j = 0; j < options.length; j++) {
+          await supabase.from('tp_options').insert({
+            lesson_id: editingTpLesson.id,
+            tp_question_id: questionData.id,
+            option_text: options[j].text,
+            is_correct: options[j].isCorrect,
+            position: j + 1,
+          });
+        }
+      }
+
+      setShowTpModal(false);
+      setEditingTpLesson(null);
+      setTpTitle('');
+      setTpStatement('');
+      setTpQuestions([]);
+      fetchData();
+      onUpdate();
+    } else {
+      // Création d'un nouveau TP (logique existante)
+      const { data: tpLesson, error: tpLessonError } = await supabase.from('lessons').insert({
+        module_id: module.id,
+        title: tpTitle,
+        content_type: 'TEXT',
+        content_body: textToHtml(tpStatement),
+        category: 'PRATIQUE',
+        position: practicalLessons.length + 1,
       }).select('*').single();
 
-      if (questionError || !questionData) {
-        alert('Erreur ajout question TP');
-        continue;
+      if (tpLessonError || !tpLesson) {
+        alert('Erreur création TP : ' + (tpLessonError?.message || 'inconnue'));
+        return;
       }
 
-      const options = [
-        { text: q.optionA, isCorrect: q.correct === 'A' },
-        { text: q.optionB, isCorrect: q.correct === 'B' },
-        { text: q.optionC, isCorrect: q.correct === 'C' },
-        { text: q.optionD, isCorrect: q.correct === 'D' },
-      ];
-
-      for (let j = 0; j < options.length; j++) {
-        await supabase.from('tp_options').insert({
+      for (let i = 0; i < tpQuestions.length; i++) {
+        const q = tpQuestions[i];
+        const { data: questionData, error: questionError } = await supabase.from('tp_questions').insert({
           lesson_id: tpLesson.id,
-          tp_question_id: questionData.id,
-          option_text: options[j].text,
-          is_correct: options[j].isCorrect,
-          position: j + 1,
-        });
+          question_text: q.question_text,
+          position: i + 1,
+        }).select('*').single();
+
+        if (questionError || !questionData) {
+          alert('Erreur ajout question TP');
+          continue;
+        }
+
+        const options = [
+          { text: q.optionA, isCorrect: q.correct === 'A' },
+          { text: q.optionB, isCorrect: q.correct === 'B' },
+          { text: q.optionC, isCorrect: q.correct === 'C' },
+          { text: q.optionD, isCorrect: q.correct === 'D' },
+        ];
+
+        for (let j = 0; j < options.length; j++) {
+          await supabase.from('tp_options').insert({
+            lesson_id: tpLesson.id,
+            tp_question_id: questionData.id,
+            option_text: options[j].text,
+            is_correct: options[j].isCorrect,
+            position: j + 1,
+          });
+        }
       }
+
+      setTpTitle('');
+      setTpStatement('');
+      setTpQuestions([]);
+      setShowTpModal(false);
+      fetchData();
+      onUpdate();
     }
-
-    setTpTitle('');
-    setTpStatement('');
-    setTpQuestions([]);
-    setShowTpModal(false);
-    fetchData();
-    onUpdate();
   };
-
-  const handleAddTpQuestion = () => {
-  const cleanedQuestion = tpQuestionText.trim();
-  const cleanedA = cleanOption(tpOptionA.trim());
-  const cleanedB = cleanOption(tpOptionB.trim());
-  const cleanedC = cleanOption(tpOptionC.trim());
-  const cleanedD = cleanOption(tpOptionD.trim());
-
-  if (!cleanedQuestion || !cleanedA || !cleanedB || !cleanedC || !cleanedD) {
-    alert('Veuillez remplir la question et les 4 propositions.');
-    return;
-  }
-
-  const newQuestion = {
-    question: cleanedQuestion,
-    optionA: cleanedA,
-    optionB: cleanedB,
-    optionC: cleanedC,
-    optionD: cleanedD,
-    correct: tpCorrectAnswer,
-  };
-
-  setTpQuestions(prev => [...prev, newQuestion]);
-  setTpQuestionText('');
-  setTpOptionA('');
-  setTpOptionB('');
-  setTpOptionC('');
-  setTpOptionD('');
-  setTpCorrectAnswer('A');
-};
 
   const handleDeleteTp = async (lessonId: string) => {
     if (!confirm('Supprimer ce TP et toutes ses questions ?')) return;
@@ -454,7 +797,7 @@ export default function ModuleEditor({ module, onUpdate }: ModuleEditorProps) {
       {activeTab === 'theoretical' && (
         <div className="space-y-3">
           <p className="text-sm text-slate-400">Contenu de cours : leçons, vidéos, PDF, liens. Les auditeurs lisent ce contenu avant de passer aux exercices.</p>
-          <button onClick={() => { setShowAddLesson(true); setLessonType('TEXT'); setLessonUrl(''); setLessonBodyRaw(''); }}
+          <button onClick={() => { resetLessonForm(); setShowAddLesson(true); }}
             className="w-full flex items-center justify-center gap-2 py-3 border-2 border-dashed border-slate-700 rounded-xl text-slate-400 hover:text-white hover:border-slate-500 transition-colors">
             <Plus className="w-4 h-4" /> Ajouter une leçon théorique
           </button>
@@ -505,9 +848,11 @@ export default function ModuleEditor({ module, onUpdate }: ModuleEditorProps) {
                   className="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-lg text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/50" />
               )}
               <div className="flex gap-2">
-                <button onClick={handleAddTheoreticalLesson} disabled={!lessonTitle.trim() || (lessonType === 'PDF' && !lessonUrl) || uploadingPdf}
-                  className="px-4 py-2 bg-green-500 hover:bg-green-600 text-white rounded-lg text-sm font-medium disabled:opacity-50">Ajouter</button>
-                <button onClick={() => setShowAddLesson(false)} className="px-4 py-2 bg-slate-700 text-slate-400 hover:text-white rounded-lg text-sm">Annuler</button>
+                <button onClick={handleSaveLesson} disabled={!lessonTitle.trim() || (lessonType === 'PDF' && !lessonUrl) || uploadingPdf}
+                  className="px-4 py-2 bg-green-500 hover:bg-green-600 text-white rounded-lg text-sm font-medium disabled:opacity-50">
+                  {editingLesson ? 'Enregistrer' : 'Ajouter'}
+                </button>
+                <button onClick={resetLessonForm} className="px-4 py-2 bg-slate-700 text-slate-400 hover:text-white rounded-lg text-sm">Annuler</button>
               </div>
             </div>
           )}
@@ -516,9 +861,33 @@ export default function ModuleEditor({ module, onUpdate }: ModuleEditorProps) {
             <p className="text-center text-slate-500 text-sm py-6">Aucune leçon théorique</p>
           ) : (
             theoreticalLessons.map((lesson) => (
-              <div key={lesson.id} className="flex items-center justify-between bg-slate-800/30 border border-slate-700/50 rounded-lg p-3">
-                <span className="text-white text-sm">{lesson.title}</span>
-                <button onClick={() => handleDeleteTp(lesson.id)} className="text-red-400 hover:text-red-300"><Trash2 className="w-4 h-4" /></button>
+              <div key={lesson.id} className="bg-slate-800/30 border border-slate-700/50 rounded-lg p-3">
+                <div className="flex items-start justify-between">
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-center gap-2">
+                      <span className="text-white text-sm font-medium">{lesson.title}</span>
+                      <span className="text-xs text-slate-400 bg-slate-800 px-2 py-0.5 rounded-full">
+                        {lessonTypes.find(t => t.type === lesson.content_type)?.label || lesson.content_type}
+                      </span>
+                    </div>
+                    {lesson.content_type === 'TEXT' && lesson.content_body && (
+                      <div className="mt-2 p-2 bg-slate-900/50 rounded-lg max-h-32 overflow-y-auto">
+                        <HtmlContentViewer content={lesson.content_body} />
+                      </div>
+                    )}
+                    {lesson.content_type !== 'TEXT' && lesson.content_url && (
+                      <p className="text-xs text-slate-400 mt-1 truncate">{lesson.content_url}</p>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2 flex-shrink-0 ml-3">
+                    <button onClick={() => handleEditTheoreticalLesson(lesson)} className="p-1.5 text-blue-400 hover:text-blue-300 hover:bg-blue-500/10 rounded-lg transition-colors" title="Modifier">
+                      <Pencil className="w-4 h-4" />
+                    </button>
+                    <button onClick={() => handleDeleteLesson(lesson.id)} className="p-1.5 text-red-400 hover:text-red-300 hover:bg-red-500/10 rounded-lg transition-colors" title="Supprimer">
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
               </div>
             ))
           )}
@@ -534,19 +903,55 @@ export default function ModuleEditor({ module, onUpdate }: ModuleEditorProps) {
           <div>
             <div className="flex items-center justify-between mb-2">
               <h3 className="text-white font-semibold">Travaux Pratiques</h3>
-              <button onClick={() => { setShowTpModal(true); }} className="flex items-center gap-2 px-4 py-2 bg-green-500 hover:bg-green-600 text-white rounded-xl text-sm font-medium">
+              <button onClick={openTpModalForCreation} className="flex items-center gap-2 px-4 py-2 bg-green-500 hover:bg-green-600 text-white rounded-xl text-sm font-medium">
                 <Plus className="w-4 h-4" /> Ajouter un TP
               </button>
             </div>
             {practicalLessons.length === 0 ? (
               <p className="text-slate-500 text-sm py-4">Aucun TP pour le moment.</p>
             ) : (
-              practicalLessons.map((tp) => (
-                <div key={tp.id} className="bg-slate-800/30 border border-slate-700/50 rounded-lg p-3 mb-2 flex items-center justify-between">
-                  <span className="text-white text-sm">{tp.title}</span>
-                  <button onClick={() => handleDeleteTp(tp.id)} className="text-red-400 hover:text-red-300"><Trash2 className="w-4 h-4" /></button>
-                </div>
-              ))
+              practicalLessons.map((tp) => {
+                const questions = tpData[tp.id] || [];
+                return (
+                  <div key={tp.id} className="bg-slate-800/30 border border-slate-700/50 rounded-lg p-3 mb-3">
+                    <div className="flex items-start justify-between">
+                      <div className="flex-1 min-w-0">
+                        <h4 className="text-white font-medium">{tp.title}</h4>
+                        {tp.content_body && (
+                          <div className="mt-1 p-2 bg-slate-900/50 rounded-lg">
+                            <HtmlContentViewer content={tp.content_body} />
+                          </div>
+                        )}
+                        {questions.length > 0 && (
+                          <div className="mt-2 space-y-1">
+                            <p className="text-xs text-slate-400 font-medium">Questions :</p>
+                            {questions.map((q, idx) => (
+                              <div key={q.id || idx} className="bg-slate-900/30 rounded p-2">
+                                <p className="text-sm text-white">Q{idx + 1}. {q.question_text}</p>
+                                <div className="grid grid-cols-2 gap-1 mt-1">
+                                  {q.options?.map((opt, oi) => (
+                                    <span key={opt.id || oi} className={cn("text-xs px-2 py-0.5 rounded", opt.is_correct ? "bg-green-500/10 text-green-400 font-semibold" : "text-slate-400")}>
+                                      {String.fromCharCode(65 + oi)}) {opt.option_text}
+                                    </span>
+                                  ))}
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-2 flex-shrink-0 ml-3">
+                        <button onClick={() => openTpModalForEditing(tp)} className="p-1.5 text-blue-400 hover:text-blue-300 hover:bg-blue-500/10 rounded-lg transition-colors" title="Modifier">
+                          <Pencil className="w-4 h-4" />
+                        </button>
+                        <button onClick={() => handleDeleteTp(tp.id)} className="p-1.5 text-red-400 hover:text-red-300 hover:bg-red-500/10 rounded-lg transition-colors" title="Supprimer">
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })
             )}
           </div>
 
@@ -554,7 +959,7 @@ export default function ModuleEditor({ module, onUpdate }: ModuleEditorProps) {
           <div>
             <div className="flex items-center justify-between mb-2">
               <h3 className="text-white font-semibold">QCM</h3>
-              <button onClick={() => { setShowAddLesson(true); setLessonType('QUIZ'); setLessonTitle(''); setLessonUrl(''); setLessonBodyRaw(''); }} className="flex items-center gap-2 px-4 py-2 bg-green-500 hover:bg-green-600 text-white rounded-xl text-sm font-medium">
+              <button onClick={() => { resetLessonForm(); setLessonType('QUIZ'); setShowAddLesson(true); }} className="flex items-center gap-2 px-4 py-2 bg-green-500 hover:bg-green-600 text-white rounded-xl text-sm font-medium">
                 <Plus className="w-4 h-4" /> Ajouter un QCM
               </button>
             </div>
@@ -565,9 +970,11 @@ export default function ModuleEditor({ module, onUpdate }: ModuleEditorProps) {
                 <input type="text" placeholder="Titre du QCM" value={lessonTitle} onChange={(e) => setLessonTitle(e.target.value)}
                   className="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-lg text-white text-sm focus:outline-none focus:ring-2 focus:ring-violet-500/50" />
                 <div className="flex gap-2">
-                  <button onClick={handleAddTheoreticalLesson} disabled={!lessonTitle.trim()}
-                    className="px-4 py-2 bg-green-500 hover:bg-green-600 text-white rounded-lg text-sm font-medium disabled:opacity-50">Créer le QCM</button>
-                  <button onClick={() => setShowAddLesson(false)} className="px-4 py-2 bg-slate-700 text-slate-400 hover:text-white rounded-lg text-sm">Annuler</button>
+                  <button onClick={handleSaveLesson} disabled={!lessonTitle.trim()}
+                    className="px-4 py-2 bg-green-500 hover:bg-green-600 text-white rounded-lg text-sm font-medium disabled:opacity-50">
+                    {editingLesson ? 'Enregistrer' : 'Créer le QCM'}
+                  </button>
+                  <button onClick={resetLessonForm} className="px-4 py-2 bg-slate-700 text-slate-400 hover:text-white rounded-lg text-sm">Annuler</button>
                 </div>
               </div>
             )}
@@ -679,7 +1086,10 @@ export default function ModuleEditor({ module, onUpdate }: ModuleEditorProps) {
             <motion.div initial={{ opacity: 0, scale: 0.95 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.95 }}
               className="relative w-full max-w-2xl bg-slate-900 border border-slate-800 rounded-2xl shadow-2xl overflow-hidden">
               <div className="flex items-center justify-between p-4 border-b border-slate-800">
-                <h3 className="text-white font-semibold flex items-center gap-2"><ListChecks className="w-5 h-5 text-orange-400" /> Créer un TP</h3>
+                <h3 className="text-white font-semibold flex items-center gap-2">
+                  <ListChecks className="w-5 h-5 text-orange-400" />
+                  {editingTpLesson ? 'Modifier le TP' : 'Créer un TP'}
+                </h3>
                 <button onClick={() => setShowTpModal(false)} className="text-slate-400 hover:text-white"><X className="w-5 h-5" /></button>
               </div>
               <div className="p-4 space-y-4 max-h-[70vh] overflow-y-auto">
@@ -709,7 +1119,14 @@ export default function ModuleEditor({ module, onUpdate }: ModuleEditorProps) {
                         <button key={letter} onClick={() => setTpCorrectAnswer(letter as any)} className={cn("w-10 h-10 rounded-lg font-bold", tpCorrectAnswer === letter ? "bg-green-500 text-white" : "bg-slate-800 text-slate-400")}>{letter}</button>
                       ))}
                     </div>
-                    <button onClick={handleAddTpQuestion} className="px-4 py-2 bg-blue-500 hover:bg-blue-600 text-white rounded-lg text-sm">Ajouter cette question</button>
+                    <div className="flex gap-2">
+                      <button onClick={handleAddTpQuestion} className="flex-1 px-4 py-2 bg-blue-500 hover:bg-blue-600 text-white rounded-lg text-sm">
+                        {editingTpQuestionIndex !== null ? 'Mettre à jour la question' : 'Ajouter cette question'}
+                      </button>
+                      {editingTpQuestionIndex !== null && (
+                        <button onClick={() => setEditingTpQuestionIndex(null)} className="px-4 py-2 bg-slate-700 text-slate-400 hover:text-white rounded-lg text-sm">Annuler</button>
+                      )}
+                    </div>
                   </div>
                 </div>
 
@@ -718,8 +1135,16 @@ export default function ModuleEditor({ module, onUpdate }: ModuleEditorProps) {
                     <p className="text-xs text-slate-400 font-medium">Questions ajoutées ({tpQuestions.length})</p>
                     {tpQuestions.map((q, idx) => (
                       <div key={idx} className="bg-slate-800/30 border border-slate-700/50 rounded-lg p-2">
-                        <p className="text-white text-sm">Q{idx + 1}. {q.question}</p>
-                        <p className="text-xs text-slate-400">A: {q.optionA} | B: {q.optionB} | C: {q.optionC} | D: {q.optionD}</p>
+                        <div className="flex items-start justify-between">
+                          <div className="flex-1">
+                            <p className="text-white text-sm">Q{idx + 1}. {q.question_text}</p>
+                            <p className="text-xs text-slate-400">A: {q.optionA} | B: {q.optionB} | C: {q.optionC} | D: {q.optionD}</p>
+                          </div>
+                          <div className="flex items-center gap-1 flex-shrink-0 ml-2">
+                            <button onClick={() => handleEditTpQuestion(idx)} className="p-1 text-blue-400 hover:text-blue-300"><Pencil className="w-4 h-4" /></button>
+                            <button onClick={() => handleDeleteTpQuestion(idx)} className="p-1 text-red-400 hover:text-red-300"><Trash2 className="w-4 h-4" /></button>
+                          </div>
+                        </div>
                       </div>
                     ))}
                   </div>
@@ -727,7 +1152,9 @@ export default function ModuleEditor({ module, onUpdate }: ModuleEditorProps) {
 
                 <div className="flex gap-2">
                   <button onClick={handleSaveTp} disabled={!tpTitle.trim() || !tpStatement.trim() || tpQuestions.length === 0}
-                    className="px-4 py-2 bg-green-500 hover:bg-green-600 text-white rounded-lg text-sm font-medium disabled:opacity-50">Enregistrer le TP</button>
+                    className="px-4 py-2 bg-green-500 hover:bg-green-600 text-white rounded-lg text-sm font-medium disabled:opacity-50">
+                    {editingTpLesson ? 'Enregistrer les modifications' : 'Enregistrer le TP'}
+                  </button>
                   <button onClick={() => setShowTpModal(false)} className="px-4 py-2 bg-slate-700 text-slate-400 hover:text-white rounded-lg text-sm">Annuler</button>
                 </div>
               </div>
@@ -767,8 +1194,16 @@ export default function ModuleEditor({ module, onUpdate }: ModuleEditorProps) {
                       ))}
                     </div>
                   </div>
-                  <button onClick={handleAddQuizQuestion} disabled={!questionText.trim() || !optionA.trim() || !optionB.trim() || !optionC.trim() || !optionD.trim()}
-                    className="w-full flex items-center justify-center gap-2 py-2.5 bg-green-500 hover:bg-green-600 text-white rounded-lg text-sm font-medium disabled:opacity-50"><Plus className="w-4 h-4" /> Ajouter la question</button>
+                  <div className="flex gap-2">
+                    <button onClick={handleAddQuizQuestion} disabled={!questionText.trim() || !optionA.trim() || !optionB.trim() || !optionC.trim() || !optionD.trim()}
+                      className="flex-1 flex items-center justify-center gap-2 py-2.5 bg-green-500 hover:bg-green-600 text-white rounded-lg text-sm font-medium disabled:opacity-50">
+                      {editingQuizQuestion ? <Save className="w-4 h-4" /> : <Plus className="w-4 h-4" />}
+                      {editingQuizQuestion ? 'Mettre à jour' : 'Ajouter la question'}
+                    </button>
+                    {editingQuizQuestion && (
+                      <button onClick={() => { setEditingQuizQuestion(null); resetQuizFormFields(); }} className="px-4 py-2 bg-slate-700 text-slate-400 hover:text-white rounded-lg text-sm">Annuler</button>
+                    )}
+                  </div>
                 </div>
 
                 {quizQuestions.length > 0 && (
@@ -780,7 +1215,10 @@ export default function ModuleEditor({ module, onUpdate }: ModuleEditorProps) {
                         <div key={q.id} className="bg-slate-800/30 border border-slate-700/50 rounded-lg p-3">
                           <div className="flex items-start justify-between gap-2">
                             <p className="text-white text-sm font-medium">Q{index + 1}. {q.question}</p>
-                            <button onClick={() => handleDeleteQuestion(q.id)} className="text-red-400 hover:text-red-300 flex-shrink-0"><Trash2 className="w-4 h-4" /></button>
+                            <div className="flex items-center gap-1 flex-shrink-0">
+                              <button onClick={() => handleEditQuizQuestion(q)} className="p-1 text-blue-400 hover:text-blue-300"><Pencil className="w-4 h-4" /></button>
+                              <button onClick={() => handleDeleteQuestion(q.id)} className="p-1 text-red-400 hover:text-red-300"><Trash2 className="w-4 h-4" /></button>
+                            </div>
                           </div>
                           <div className="grid grid-cols-2 gap-1 mt-2">
                             {['A', 'B', 'C', 'D'].map((letter) => (
