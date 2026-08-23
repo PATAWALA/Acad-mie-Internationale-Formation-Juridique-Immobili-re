@@ -20,7 +20,19 @@ export default function CourseContentManager({ certId, profile }: Props) {
   const [newDescription, setNewDescription] = useState('');
   const [creating, setCreating] = useState(false);
 
-  // fetchCourses stable avec useCallback
+  // Fonction pour convertir du HTML en texte brut lisible
+  const stripHtml = (html: string): string => {
+    if (!html) return '';
+    return html
+      .replace(/<[^>]*>/g, ' ')   // supprime toutes les balises
+      .replace(/&nbsp;/g, ' ')    // espaces insécables
+      .replace(/&amp;/g, '&')
+      .replace(/&lt;/g, '<')
+      .replace(/&gt;/g, '>')
+      .replace(/\s+/g, ' ')       // espaces multiples → un seul espace
+      .trim();
+  };
+
   const fetchCourses = useCallback(async () => {
     setLoading(true);
     const { data } = await supabase
@@ -32,7 +44,6 @@ export default function CourseContentManager({ certId, profile }: Props) {
     setLoading(false);
   }, [supabase, certId]);
 
-  // Appel différé pour éviter l'erreur de setState synchrone dans l'effet
   useEffect(() => {
     const timer = setTimeout(() => {
       fetchCourses();
@@ -168,7 +179,7 @@ export default function CourseContentManager({ certId, profile }: Props) {
                   {course.title}
                 </h3>
                 <p className="text-slate-500 text-sm mt-0.5 line-clamp-1">
-                  {course.description || 'Aucune description'}
+                  {stripHtml(course.description || '') || 'Aucune description'}
                 </p>
               </div>
               <ArrowRight className="w-5 h-5 text-slate-500 group-hover:text-blue-400 transition-colors flex-shrink-0" />
