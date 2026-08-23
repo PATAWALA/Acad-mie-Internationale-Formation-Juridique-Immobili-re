@@ -19,35 +19,34 @@ interface ModuleEditorProps {
   onUpdate: () => void;
 }
 
+// ✅ Type élargi avec 'QUIZ' pour correspondre à la base
 type LessonType = 'TEXT' | 'VIDEO' | 'PDF' | 'LINK' | 'QUIZ';
 
-// Types pour les données
 interface Lesson {
   id: string;
   module_id: string;
   title: string;
-  content_type: LessonType;
+  content_type: LessonType | string | null; // content_type est string|null dans la DB
   content_url?: string | null;
   content_body?: string | null;
-  category: 'THEORIQUE' | 'PRATIQUE';
-  position: number;
+  category: string | null;
+  position: number | null;
 }
 
 interface TPOption {
   id?: string;
   option_text: string;
-  is_correct: boolean | null; // Supabase peut renvoyer null
-  position: number;
+  is_correct: boolean | null;
+  position: number | null;
 }
 
 interface TPQuestion {
   id?: string;
   question_text: string;
-  position: number;
+  position: number | null;
   options?: TPOption[];
 }
 
-// Type pour les questions locales dans la modale TP (avec options A, B, C, D et réponse correcte)
 interface TpQuestionDraft {
   id?: string;
   question_text: string;
@@ -60,14 +59,14 @@ interface TpQuestionDraft {
 
 interface QuizQuestion {
   id: number;
-  lesson_id: string;
+  lesson_id: string | null;
   question: string;
   option_a: string;
   option_b: string;
   option_c: string;
   option_d: string;
-  correct_answer: 'A' | 'B' | 'C' | 'D';
-  position: number;
+  correct_answer: string;
+  position: number | null;
 }
 
 export default function ModuleEditor({ module, onUpdate }: ModuleEditorProps) {
@@ -124,7 +123,63 @@ export default function ModuleEditor({ module, onUpdate }: ModuleEditorProps) {
   const [tpCorrectAnswer, setTpCorrectAnswer] = useState<'A' | 'B' | 'C' | 'D'>('A');
   const [editingTpQuestionIndex, setEditingTpQuestionIndex] = useState<number | null>(null);
 
-  // Chargement initial des leçons et assessments
+  // ----- Fonctions utilitaires -----
+  const sanitizeFileName = (fileName: string) => {
+    return fileName
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-zA-Z0-9.\-_]/g, '_')
+      .replace(/\s+/g, '_');
+  };
+
+  const stripHtml = (html: string): string => {
+    if (!html) return '';
+    return html
+      .replace(/<[^>]*>/g, ' ')
+      .replace(/&nbsp;/g, ' ')
+      .replace(/&amp;/g, '&')
+      .replace(/&lt;/g, '<')
+      .replace(/&gt;/g, '>')
+      .replace(/\s+/g, ' ')
+      .trim();
+  };
+
+  // ----- Récupération des données TP (déclarée avant fetchData) -----
+  const fetchTpData = useCallback(async (lessonIds: string[]) => {
+    const newTpData: Record<string, TPQuestion[]> = {};
+    for (const lessonId of lessonIds) {
+      const { data: questions } = await supabase
+        .from('tp_questions')
+        .select('*')
+        .eq('lesson_id', lessonId)
+        .order('position', { ascending: true });
+      if (questions) {
+        const questionsWithOptions: TPQuestion[] = [];
+        for (const q of questions) {
+          const { data: options } = await supabase
+            .from('tp_options')
+            .select('*')
+            .eq('tp_question_id', q.id)
+            .order('position', { ascending: true });
+          questionsWithOptions.push({
+            id: q.id,
+            question_text: q.question_text,
+            position: q.position ?? 0,
+            options: (options || []).map(opt => ({
+              id: opt.id,
+              option_text: opt.option_text,
+              is_correct: Boolean(opt.is_correct),
+              position: opt.position ?? 0,
+            })),
+          });
+        }
+        newTpData[lessonId] = questionsWithOptions;
+      }
+    }
+    setTpData(newTpData);
+  }, [supabase]);
+
+  // ----- Chargement des leçons et assessments -----
   const fetchData = useCallback(async () => {
     const { data: l } = await supabase
       .from('lessons')
@@ -133,7 +188,6 @@ export default function ModuleEditor({ module, onUpdate }: ModuleEditorProps) {
       .order('position', { ascending: true });
     if (l) {
       setLessons(l as Lesson[]);
-      // Charger les questions TP pour les leçons PRATIQUE non QUIZ
       const practicalIds = l
         .filter((lesson: any) => lesson.category === 'PRATIQUE' && lesson.content_type !== 'QUIZ')
         .map((lesson: any) => lesson.id);
@@ -149,42 +203,7 @@ export default function ModuleEditor({ module, onUpdate }: ModuleEditorProps) {
       .select('id, title, description, type')
       .eq('module_id', module.id);
     if (a) setAssessments(a);
-  }, [supabase, module.id]);
-
-  // Récupère les questions et options pour une liste de leçons TP
-const fetchTpData = useCallback(async (lessonIds: string[]) => {
-  const newTpData: Record<string, TPQuestion[]> = {};
-  for (const lessonId of lessonIds) {
-    const { data: questions } = await supabase
-      .from('tp_questions')
-      .select('*')
-      .eq('lesson_id', lessonId)
-      .order('position', { ascending: true });
-    if (questions) {
-      const questionsWithOptions: TPQuestion[] = [];
-      for (const q of questions) {
-        const { data: options } = await supabase
-          .from('tp_options')
-          .select('*')
-          .eq('tp_question_id', q.id)
-          .order('position', { ascending: true });
-        questionsWithOptions.push({
-          id: q.id,
-          question_text: q.question_text,
-          position: q.position ?? 0, // normalisation éventuelle (si q.position peut être null)
-          options: (options || []).map(opt => ({
-            id: opt.id,
-            option_text: opt.option_text,
-            is_correct: Boolean(opt.is_correct),
-            position: opt.position ?? 0, // ✅ Correction : fournir un nombre par défaut
-          })),
-        });
-      }
-      newTpData[lessonId] = questionsWithOptions;
-    }
-  }
-  setTpData(newTpData);
-}, [supabase]);
+  }, [supabase, module.id, fetchTpData]);
 
   const fetchQuizQuestions = useCallback(async (lessonId: string) => {
     const { data } = await supabase
@@ -211,137 +230,17 @@ const fetchTpData = useCallback(async (lessonIds: string[]) => {
     }
   }, [activeQuizLesson, fetchQuizQuestions]);
 
+  // ----- Filtres -----
   const theoreticalLessons = lessons.filter(l => l.category === 'THEORIQUE');
   const practicalLessons = lessons.filter(l => l.category === 'PRATIQUE' && l.content_type !== 'QUIZ');
   const quizLessons = lessons.filter(l => l.content_type === 'QUIZ');
-
-  const sanitizeFileName = (fileName: string) => {
-    return fileName
-      .normalize('NFD')
-      .replace(/[\u0300-\u036f]/g, '')
-      .replace(/[^a-zA-Z0-9.\-_]/g, '_')
-      .replace(/\s+/g, '_');
-  };
-
-  const stripHtml = (html: string) => {
-    return html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
-  };
-
-  // Upload PDF pour leçons
-  const handlePdfUpload = async (file: File) => {
-    if (!file) return;
-    setUploadingPdf(true);
-    const cleanName = sanitizeFileName(file.name);
-    const fileName = `${Date.now()}_${cleanName}`;
-    const { error: uploadError } = await supabase.storage
-      .from('course-pdfs')
-      .upload(fileName, file);
-    if (uploadError) {
-      alert('Upload échoué : ' + uploadError.message);
-      setUploadingPdf(false);
-      return;
-    }
-    const { data: publicUrlData } = supabase.storage
-      .from('course-pdfs')
-      .getPublicUrl(fileName);
-    setLessonUrl(publicUrlData.publicUrl);
-    setUploadingPdf(false);
-  };
-
-  // Upload fichiers pour examen
-  const handleExamFileUpload = async (file: File) => {
-    if (!file) return;
-    setUploadingExamFile(true);
-    const cleanName = sanitizeFileName(file.name);
-    const fileName = `${Date.now()}_${cleanName}`;
-    const { error: uploadError } = await supabase.storage
-      .from('course-pdfs')
-      .upload(fileName, file);
-    if (uploadError) {
-      alert('Upload échoué : ' + uploadError.message);
-      setUploadingExamFile(false);
-      return;
-    }
-    const { data: publicUrlData } = supabase.storage
-      .from('course-pdfs')
-      .getPublicUrl(fileName);
-    if (file.type.startsWith('image/')) {
-      setExamImages(prev => [...prev, publicUrlData.publicUrl]);
-    } else {
-      setExamFiles(prev => [...prev, publicUrlData.publicUrl]);
-    }
-    setUploadingExamFile(false);
-  };
-
-  // ----- Gestion des examens -----
-  const handleEditExam = (exam: any) => {
-    setEditingExam(exam);
-    setExamTitle(exam.title);
-    setExamDescription(exam.description || '');
-    setExamImages([]);
-    setExamFiles([]);
-    setShowAddExam(true);
-  };
-
-  const resetExamForm = () => {
-    setExamTitle('');
-    setExamDescription('');
-    setExamImages([]);
-    setExamFiles([]);
-    setEditingExam(null);
-    setShowAddExam(false);
-  };
-
-  const handleAddExam = async () => {
-    if (!examTitle.trim()) return;
-    let fullDescription = examDescription.trim() || '';
-    if (examImages.length > 0) {
-      fullDescription += '\n\n📷 DOCUMENTS IMAGES :\n';
-      examImages.forEach((url, i) => {
-        fullDescription += `Image ${i + 1}: ${url}\n`;
-      });
-    }
-    if (examFiles.length > 0) {
-      fullDescription += '\n📄 DOCUMENTS PDF :\n';
-      examFiles.forEach((url, i) => {
-        fullDescription += `PDF ${i + 1}: ${url}\n`;
-      });
-    }
-
-    if (editingExam) {
-      const { error } = await supabase
-        .from('assessments')
-        .update({ title: examTitle, description: fullDescription.trim() || null })
-        .eq('id', editingExam.id);
-      if (!error) resetExamForm();
-    } else {
-      const { error } = await supabase.from('assessments').insert({
-        module_id: module.id,
-        course_id: module.course_id,
-        title: examTitle,
-        description: fullDescription.trim() || null,
-        type: 'EXAM',
-      });
-      if (!error) resetExamForm();
-    }
-    fetchData();
-    onUpdate();
-  };
-
-  const handleDeleteExam = async (id: string) => {
-    if (!confirm('Supprimer cet examen ?')) return;
-    await supabase.from('assessments').delete().eq('id', id);
-    fetchData();
-    onUpdate();
-  };
 
   // ----- Gestion des leçons (théorique / QCM) -----
   const handleEditTheoreticalLesson = (lesson: Lesson) => {
     setEditingLesson(lesson);
     setLessonTitle(lesson.title);
-    setLessonType(lesson.content_type);
+    setLessonType((lesson.content_type as LessonType) || 'TEXT');
     if (lesson.content_type === 'TEXT') {
-      // Convertir le HTML en texte brut approximatif (on garde simple)
       setLessonBodyRaw(stripHtml(lesson.content_body || ''));
       setLessonUrl('');
     } else {
@@ -375,7 +274,6 @@ const fetchTpData = useCallback(async (lessonIds: string[]) => {
         : practicalLessons.length + 1;
 
     if (editingLesson) {
-      // Mise à jour
       const { error } = await supabase
         .from('lessons')
         .update({
@@ -390,7 +288,6 @@ const fetchTpData = useCallback(async (lessonIds: string[]) => {
         return;
       }
     } else {
-      // Insertion
       const { data, error } = await supabase.from('lessons').insert({
         module_id: module.id,
         title: lessonTitle,
@@ -422,16 +319,16 @@ const fetchTpData = useCallback(async (lessonIds: string[]) => {
 
   const handleDeleteLesson = async (lessonId: string) => {
     if (!confirm('Supprimer cette leçon ?')) return;
-    // Si c'est un QCM, supprimer aussi ses questions
-    if (lessons.find(l => l.id === lessonId)?.content_type === 'QUIZ') {
+    const lesson = lessons.find(l => l.id === lessonId);
+    if (lesson?.content_type === 'QUIZ') {
       await supabase.from('quiz_questions').delete().eq('lesson_id', lessonId);
-    }
-    // Si c'est un TP, supprimer questions et options
-    if (lessons.find(l => l.id === lessonId)?.category === 'PRATIQUE' && lessons.find(l => l.id === lessonId)?.content_type !== 'QUIZ') {
+      await supabase.from('lessons').delete().eq('id', lessonId);
+    } else if (lesson?.category === 'PRATIQUE' && lesson?.content_type !== 'QUIZ') {
       await handleDeleteTp(lessonId);
       return;
+    } else {
+      await supabase.from('lessons').delete().eq('id', lessonId);
     }
-    await supabase.from('lessons').delete().eq('id', lessonId);
     fetchData();
     onUpdate();
   };
@@ -451,7 +348,6 @@ const fetchTpData = useCallback(async (lessonIds: string[]) => {
     }
 
     if (editingQuizQuestion) {
-      // Mise à jour
       const { error } = await supabase
         .from('quiz_questions')
         .update({
@@ -470,7 +366,6 @@ const fetchTpData = useCallback(async (lessonIds: string[]) => {
         onUpdate();
       }
     } else {
-      // Insertion
       const { error } = await supabase.from('quiz_questions').insert({
         lesson_id: activeQuizLesson.id,
         question: cleanedQuestion,
@@ -507,7 +402,7 @@ const fetchTpData = useCallback(async (lessonIds: string[]) => {
     setOptionB(q.option_b);
     setOptionC(q.option_c);
     setOptionD(q.option_d);
-    setCorrectAnswer(q.correct_answer);
+    setCorrectAnswer(q.correct_answer as 'A' | 'B' | 'C' | 'D');
   };
 
   const handleDeleteQuestion = async (id: number) => {
@@ -535,11 +430,11 @@ const fetchTpData = useCallback(async (lessonIds: string[]) => {
     setShowTpModal(true);
   };
 
-  const openTpModalForEditing = async (lesson: Lesson) => {
+  const openTpModalForEditing = (lesson: Lesson) => {
     setEditingTpLesson(lesson);
     setTpTitle(lesson.title);
-    setTpStatement(stripHtml(lesson.content_body || '')); // On récupère le texte brut pour l'édition
-    // Charger les questions existantes
+    setTpStatement(stripHtml(lesson.content_body || ''));
+
     const questions = tpData[lesson.id] || [];
     const draftQuestions: TpQuestionDraft[] = questions.map(q => {
       const options = q.options || [];
@@ -547,11 +442,11 @@ const fetchTpData = useCallback(async (lessonIds: string[]) => {
       const correctLetter = correctIndex >= 0 ? (['A', 'B', 'C', 'D'][correctIndex] as 'A' | 'B' | 'C' | 'D') : 'A';
       return {
         id: q.id,
-        question_text: q.question_text,
-        optionA: options[0]?.option_text || '',
-        optionB: options[1]?.option_text || '',
-        optionC: options[2]?.option_text || '',
-        optionD: options[3]?.option_text || '',
+        question_text: stripHtml(q.question_text),
+        optionA: stripHtml(options[0]?.option_text || ''),
+        optionB: stripHtml(options[1]?.option_text || ''),
+        optionC: stripHtml(options[2]?.option_text || ''),
+        optionD: stripHtml(options[3]?.option_text || ''),
         correct: correctLetter,
       };
     });
@@ -582,7 +477,6 @@ const fetchTpData = useCallback(async (lessonIds: string[]) => {
     };
 
     if (editingTpQuestionIndex !== null) {
-      // Mise à jour d'une question locale
       setTpQuestions(prev => {
         const updated = [...prev];
         updated[editingTpQuestionIndex] = {
@@ -593,11 +487,9 @@ const fetchTpData = useCallback(async (lessonIds: string[]) => {
       });
       setEditingTpQuestionIndex(null);
     } else {
-      // Ajout
       setTpQuestions(prev => [...prev, newQuestion]);
     }
 
-    // Réinitialiser le formulaire de question
     setTpQuestionText('');
     setTpOptionA('');
     setTpOptionB('');
@@ -638,13 +530,14 @@ const fetchTpData = useCallback(async (lessonIds: string[]) => {
       return;
     }
 
+    const statementHtml = textToHtml(tpStatement);
+
     if (editingTpLesson) {
-      // Mise à jour du TP existant
       const { error: lessonUpdateError } = await supabase
         .from('lessons')
         .update({
           title: tpTitle,
-          content_body: textToHtml(tpStatement),
+          content_body: statementHtml,
         })
         .eq('id', editingTpLesson.id);
       if (lessonUpdateError) {
@@ -652,7 +545,6 @@ const fetchTpData = useCallback(async (lessonIds: string[]) => {
         return;
       }
 
-      // Supprimer les anciennes questions et options
       const { data: existingQuestions } = await supabase
         .from('tp_questions')
         .select('id')
@@ -663,7 +555,6 @@ const fetchTpData = useCallback(async (lessonIds: string[]) => {
         await supabase.from('tp_questions').delete().eq('lesson_id', editingTpLesson.id);
       }
 
-      // Insérer les nouvelles questions et options
       for (let i = 0; i < tpQuestions.length; i++) {
         const q = tpQuestions[i];
         const { data: questionData, error: questionError } = await supabase.from('tp_questions').insert({
@@ -703,12 +594,11 @@ const fetchTpData = useCallback(async (lessonIds: string[]) => {
       fetchData();
       onUpdate();
     } else {
-      // Création d'un nouveau TP (logique existante)
       const { data: tpLesson, error: tpLessonError } = await supabase.from('lessons').insert({
         module_id: module.id,
         title: tpTitle,
         content_type: 'TEXT',
-        content_body: textToHtml(tpStatement),
+        content_body: statementHtml,
         category: 'PRATIQUE',
         position: practicalLessons.length + 1,
       }).select('*').single();
@@ -771,6 +661,118 @@ const fetchTpData = useCallback(async (lessonIds: string[]) => {
     onUpdate();
   };
 
+  // ----- Uploads et gestion des examens -----
+  const handlePdfUpload = async (file: File) => {
+    if (!file) return;
+    setUploadingPdf(true);
+    const cleanName = sanitizeFileName(file.name);
+    const fileName = `${Date.now()}_${cleanName}`;
+    const { error: uploadError } = await supabase.storage
+      .from('course-pdfs')
+      .upload(fileName, file);
+    if (uploadError) {
+      alert('Upload échoué : ' + uploadError.message);
+      setUploadingPdf(false);
+      return;
+    }
+    const { data: publicUrlData } = supabase.storage
+      .from('course-pdfs')
+      .getPublicUrl(fileName);
+    setLessonUrl(publicUrlData.publicUrl);
+    setUploadingPdf(false);
+  };
+
+  const handleExamFileUpload = async (file: File) => {
+    if (!file) return;
+    setUploadingExamFile(true);
+    const cleanName = sanitizeFileName(file.name);
+    const fileName = `${Date.now()}_${cleanName}`;
+    const { error: uploadError } = await supabase.storage
+      .from('course-pdfs')
+      .upload(fileName, file);
+    if (uploadError) {
+      alert('Upload échoué : ' + uploadError.message);
+      setUploadingExamFile(false);
+      return;
+    }
+    const { data: publicUrlData } = supabase.storage
+      .from('course-pdfs')
+      .getPublicUrl(fileName);
+    if (file.type.startsWith('image/')) {
+      setExamImages(prev => [...prev, publicUrlData.publicUrl]);
+    } else {
+      setExamFiles(prev => [...prev, publicUrlData.publicUrl]);
+    }
+    setUploadingExamFile(false);
+  };
+
+  const handleEditExam = (exam: any) => {
+    setEditingExam(exam);
+    setExamTitle(exam.title);
+    setExamDescription(exam.description || '');
+    setExamImages([]);
+    setExamFiles([]);
+    setShowAddExam(true);
+  };
+
+  const handleAddExam = async () => {
+    if (!examTitle.trim()) return;
+    let fullDescription = examDescription.trim() || '';
+    if (examImages.length > 0) {
+      fullDescription += '\n\n📷 DOCUMENTS IMAGES :\n';
+      examImages.forEach((url, i) => {
+        fullDescription += `Image ${i + 1}: ${url}\n`;
+      });
+    }
+    if (examFiles.length > 0) {
+      fullDescription += '\n📄 DOCUMENTS PDF :\n';
+      examFiles.forEach((url, i) => {
+        fullDescription += `PDF ${i + 1}: ${url}\n`;
+      });
+    }
+
+    if (editingExam) {
+      const { error } = await supabase
+        .from('assessments')
+        .update({ title: examTitle, description: fullDescription.trim() || null })
+        .eq('id', editingExam.id);
+      if (!error) {
+        setShowAddExam(false);
+        setEditingExam(null);
+        setExamTitle('');
+        setExamDescription('');
+        setExamImages([]);
+        setExamFiles([]);
+      }
+    } else {
+      const { error } = await supabase.from('assessments').insert({
+        module_id: module.id,
+        course_id: module.course_id,
+        title: examTitle,
+        description: fullDescription.trim() || null,
+        type: 'EXAM',
+      });
+      if (!error) {
+        setShowAddExam(false);
+        setEditingExam(null);
+        setExamTitle('');
+        setExamDescription('');
+        setExamImages([]);
+        setExamFiles([]);
+      }
+    }
+    fetchData();
+    onUpdate();
+  };
+
+  const handleDeleteExam = async (id: string) => {
+    if (!confirm('Supprimer cet examen ?')) return;
+    await supabase.from('assessments').delete().eq('id', id);
+    fetchData();
+    onUpdate();
+  };
+
+  // ----- Types de leçons (pour l'affichage) -----
   const lessonTypes = [
     { type: 'TEXT', icon: FileText, label: 'Texte', color: 'text-blue-400', bg: 'bg-blue-500/10' },
     { type: 'VIDEO', icon: Video, label: 'Vidéo', color: 'text-red-400', bg: 'bg-red-500/10' },
@@ -927,11 +929,11 @@ const fetchTpData = useCallback(async (lessonIds: string[]) => {
                             <p className="text-xs text-slate-400 font-medium">Questions :</p>
                             {questions.map((q, idx) => (
                               <div key={q.id || idx} className="bg-slate-900/30 rounded p-2">
-                                <p className="text-sm text-white">Q{idx + 1}. {q.question_text}</p>
+                                <p className="text-sm text-white">Q{idx + 1}. {stripHtml(q.question_text)}</p>
                                 <div className="grid grid-cols-2 gap-1 mt-1">
                                   {q.options?.map((opt, oi) => (
                                     <span key={opt.id || oi} className={cn("text-xs px-2 py-0.5 rounded", opt.is_correct ? "bg-green-500/10 text-green-400 font-semibold" : "text-slate-400")}>
-                                      {String.fromCharCode(65 + oi)}) {opt.option_text}
+                                      {String.fromCharCode(65 + oi)}) {stripHtml(opt.option_text)}
                                     </span>
                                   ))}
                                 </div>
@@ -1011,7 +1013,6 @@ const fetchTpData = useCallback(async (lessonIds: string[]) => {
                 className="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-lg text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/50" />
               <textarea placeholder="Consignes de l'examen..." value={examDescription} onChange={(e) => setExamDescription(e.target.value)} rows={4}
                 className="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-lg text-white text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/50 resize-none" />
-              {/* Aperçu de la description de l'examen */}
               {examDescription && (
                 <div className="p-3 bg-slate-900/80 border border-slate-700 rounded-lg">
                   <p className="text-xs text-slate-400 mb-2">Aperçu :</p>
@@ -1094,30 +1095,53 @@ const fetchTpData = useCallback(async (lessonIds: string[]) => {
               </div>
               <div className="p-4 space-y-4 max-h-[70vh] overflow-y-auto">
                 <p className="text-sm text-slate-400">Donnez un titre et un énoncé, puis ajoutez plusieurs questions avec leurs propositions.</p>
-                <input type="text" placeholder="Titre du TP" value={tpTitle} onChange={(e) => setTpTitle(e.target.value)} className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-white text-sm focus:outline-none focus:ring-2 focus:ring-orange-500/50" />
-                <textarea placeholder="Énoncé du TP (texte brut, séparez les paragraphes par une ligne vide)" value={tpStatement} onChange={(e) => setTpStatement(e.target.value)} rows={4} className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-white text-sm focus:outline-none focus:ring-2 focus:ring-orange-500/50 resize-none" />
-                {tpStatement && (
-                  <div className="p-3 bg-slate-800/50 border border-slate-700 rounded-lg">
-                    <p className="text-xs text-slate-400 mb-2">Aperçu de l'énoncé :</p>
-                    <HtmlContentViewer content={textToHtml(tpStatement)} />
-                  </div>
-                )}
+                <div>
+                  <label className="text-xs text-slate-400 mb-1 block">Titre du TP</label>
+                  <input type="text" placeholder="Ex : Dénomination juridique du contrat" value={tpTitle} onChange={(e) => setTpTitle(e.target.value)} className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-white text-sm focus:outline-none focus:ring-2 focus:ring-orange-500/50" />
+                </div>
+                <div>
+                  <label className="text-xs text-slate-400 mb-1 block">Énoncé du TP</label>
+                  <textarea placeholder="Collez ici le texte de l'énoncé. Vous pouvez utiliser des sauts de ligne, des tirets pour les listes, etc." value={tpStatement} onChange={(e) => setTpStatement(e.target.value)} rows={4} className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-white text-sm focus:outline-none focus:ring-2 focus:ring-orange-500/50 resize-none" />
+                  {tpStatement && (
+                    <div className="p-3 bg-slate-800/50 border border-slate-700 rounded-lg mt-1">
+                      <p className="text-xs text-slate-400 mb-2">Aperçu de l'énoncé :</p>
+                      <HtmlContentViewer content={textToHtml(tpStatement)} />
+                    </div>
+                  )}
+                </div>
 
                 <div className="border-t border-slate-800 pt-3">
                   <p className="text-sm text-slate-400 mb-2">Questions du TP</p>
                   <div className="grid grid-cols-1 gap-2">
-                    <input type="text" placeholder="Question" value={tpQuestionText} onChange={(e) => setTpQuestionText(e.target.value)} className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-white text-sm focus:outline-none focus:ring-2 focus:ring-orange-500/50" />
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                      <input type="text" placeholder="Proposition A" value={tpOptionA} onChange={(e) => setTpOptionA(e.target.value)} className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-white text-sm focus:outline-none focus:ring-2 focus:ring-orange-500/50" />
-                      <input type="text" placeholder="Proposition B" value={tpOptionB} onChange={(e) => setTpOptionB(e.target.value)} className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-white text-sm focus:outline-none focus:ring-2 focus:ring-orange-500/50" />
-                      <input type="text" placeholder="Proposition C" value={tpOptionC} onChange={(e) => setTpOptionC(e.target.value)} className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-white text-sm focus:outline-none focus:ring-2 focus:ring-orange-500/50" />
-                      <input type="text" placeholder="Proposition D" value={tpOptionD} onChange={(e) => setTpOptionD(e.target.value)} className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-white text-sm focus:outline-none focus:ring-2 focus:ring-orange-500/50" />
+                    <div>
+                      <label className="text-xs text-slate-400 mb-1 block">Question</label>
+                      <input type="text" placeholder="Écrivez ici la question" value={tpQuestionText} onChange={(e) => setTpQuestionText(e.target.value)} className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-white text-sm focus:outline-none focus:ring-2 focus:ring-orange-500/50" />
                     </div>
-                    <div className="flex items-center gap-2">
-                      <span className="text-xs text-slate-400">Bonne réponse :</span>
-                      {['A', 'B', 'C', 'D'].map((letter) => (
-                        <button key={letter} onClick={() => setTpCorrectAnswer(letter as any)} className={cn("w-10 h-10 rounded-lg font-bold", tpCorrectAnswer === letter ? "bg-green-500 text-white" : "bg-slate-800 text-slate-400")}>{letter}</button>
-                      ))}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <div>
+                        <label className="text-xs text-slate-400 mb-1 block">Proposition A</label>
+                        <input type="text" placeholder="Texte de la proposition A" value={tpOptionA} onChange={(e) => setTpOptionA(e.target.value)} className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-white text-sm focus:outline-none focus:ring-2 focus:ring-orange-500/50" />
+                      </div>
+                      <div>
+                        <label className="text-xs text-slate-400 mb-1 block">Proposition B</label>
+                        <input type="text" placeholder="Texte de la proposition B" value={tpOptionB} onChange={(e) => setTpOptionB(e.target.value)} className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-white text-sm focus:outline-none focus:ring-2 focus:ring-orange-500/50" />
+                      </div>
+                      <div>
+                        <label className="text-xs text-slate-400 mb-1 block">Proposition C</label>
+                        <input type="text" placeholder="Texte de la proposition C" value={tpOptionC} onChange={(e) => setTpOptionC(e.target.value)} className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-white text-sm focus:outline-none focus:ring-2 focus:ring-orange-500/50" />
+                      </div>
+                      <div>
+                        <label className="text-xs text-slate-400 mb-1 block">Proposition D</label>
+                        <input type="text" placeholder="Texte de la proposition D" value={tpOptionD} onChange={(e) => setTpOptionD(e.target.value)} className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-white text-sm focus:outline-none focus:ring-2 focus:ring-orange-500/50" />
+                      </div>
+                    </div>
+                    <div>
+                      <label className="text-xs text-slate-400 mb-1 block">Bonne réponse</label>
+                      <div className="flex gap-2">
+                        {['A', 'B', 'C', 'D'].map((letter) => (
+                          <button key={letter} onClick={() => setTpCorrectAnswer(letter as any)} className={cn("w-10 h-10 rounded-lg font-bold", tpCorrectAnswer === letter ? "bg-green-500 text-white" : "bg-slate-800 text-slate-400")}>{letter}</button>
+                        ))}
+                      </div>
                     </div>
                     <div className="flex gap-2">
                       <button onClick={handleAddTpQuestion} className="flex-1 px-4 py-2 bg-blue-500 hover:bg-blue-600 text-white rounded-lg text-sm">
@@ -1181,10 +1205,10 @@ const fetchTpData = useCallback(async (lessonIds: string[]) => {
                     <input type="text" value={questionText} onChange={(e) => setQuestionText(e.target.value)} placeholder="Ex: Quelle est la première étape ?" className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-white text-sm focus:outline-none focus:ring-2 focus:ring-violet-500/50" />
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div><label className="text-xs text-slate-400 mb-1 block">Option A</label><input type="text" value={optionA} onChange={(e) => setOptionA(e.target.value)} placeholder="Option A" className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-white text-sm focus:outline-none focus:ring-2 focus:ring-violet-500/50" /></div>
-                    <div><label className="text-xs text-slate-400 mb-1 block">Option B</label><input type="text" value={optionB} onChange={(e) => setOptionB(e.target.value)} placeholder="Option B" className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-white text-sm focus:outline-none focus:ring-2 focus:ring-violet-500/50" /></div>
-                    <div><label className="text-xs text-slate-400 mb-1 block">Option C</label><input type="text" value={optionC} onChange={(e) => setOptionC(e.target.value)} placeholder="Option C" className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-white text-sm focus:outline-none focus:ring-2 focus:ring-violet-500/50" /></div>
-                    <div><label className="text-xs text-slate-400 mb-1 block">Option D</label><input type="text" value={optionD} onChange={(e) => setOptionD(e.target.value)} placeholder="Option D" className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-white text-sm focus:outline-none focus:ring-2 focus:ring-violet-500/50" /></div>
+                    <div><label className="text-xs text-slate-400 mb-1 block">Option A</label><input type="text" value={optionA} onChange={(e) => setOptionA(e.target.value)} placeholder="Texte de l'option A" className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-white text-sm focus:outline-none focus:ring-2 focus:ring-violet-500/50" /></div>
+                    <div><label className="text-xs text-slate-400 mb-1 block">Option B</label><input type="text" value={optionB} onChange={(e) => setOptionB(e.target.value)} placeholder="Texte de l'option B" className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-white text-sm focus:outline-none focus:ring-2 focus:ring-violet-500/50" /></div>
+                    <div><label className="text-xs text-slate-400 mb-1 block">Option C</label><input type="text" value={optionC} onChange={(e) => setOptionC(e.target.value)} placeholder="Texte de l'option C" className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-white text-sm focus:outline-none focus:ring-2 focus:ring-violet-500/50" /></div>
+                    <div><label className="text-xs text-slate-400 mb-1 block">Option D</label><input type="text" value={optionD} onChange={(e) => setOptionD(e.target.value)} placeholder="Texte de l'option D" className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-white text-sm focus:outline-none focus:ring-2 focus:ring-violet-500/50" /></div>
                   </div>
                   <div>
                     <label className="text-xs text-slate-400 mb-1 block">Bonne réponse</label>
