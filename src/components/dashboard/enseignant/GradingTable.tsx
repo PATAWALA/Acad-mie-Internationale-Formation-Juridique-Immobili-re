@@ -8,7 +8,7 @@ import SubmissionViewer from './SubmissionViewer';
 import { cn } from '@/lib/utils';
 import {
   FileText, Clock, CheckCircle2, XCircle,
-  Edit3, FileSearch, ExternalLink
+  Edit3, FileSearch
 } from 'lucide-react';
 
 interface GradingTableProps {
@@ -80,31 +80,31 @@ export function GradingTable({ submissions, loading }: GradingTableProps) {
           {/* Version desktop (tableau) */}
           <div className="hidden md:block bg-slate-900/50 border border-slate-800 rounded-xl overflow-hidden">
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[1000px]">
+              <table className="w-full min-w-[1000px] table-fixed">
                 <thead>
                   <tr className="border-b border-slate-800 bg-slate-900/80">
-                    <th className="text-left py-3 px-4 text-xs font-semibold text-slate-400">Étudiant</th>
-                    <th className="text-left py-3 px-4 text-xs font-semibold text-slate-400">Formation</th>
-                    <th className="text-left py-3 px-4 text-xs font-semibold text-slate-400">Évaluation</th>
-                    <th className="text-center py-3 px-4 text-xs font-semibold text-slate-400">Rendu</th>
-                    <th className="text-center py-3 px-4 text-xs font-semibold text-slate-400">Note</th>
-                    <th className="text-center py-3 px-4 text-xs font-semibold text-slate-400">Statut</th>
-                    <th className="text-right py-3 px-4 text-xs font-semibold text-slate-400">Action</th>
+                    <th className="text-left py-3 px-4 text-xs font-semibold text-slate-400 w-1/5">Étudiant</th>
+                    <th className="text-left py-3 px-4 text-xs font-semibold text-slate-400 w-1/5">Formation</th>
+                    <th className="text-left py-3 px-4 text-xs font-semibold text-slate-400 w-1/4">Évaluation</th>
+                    <th className="text-center py-3 px-4 text-xs font-semibold text-slate-400 w-16">Rendu</th>
+                    <th className="text-center py-3 px-4 text-xs font-semibold text-slate-400 w-16">Note</th>
+                    <th className="text-center py-3 px-4 text-xs font-semibold text-slate-400 w-20">Statut</th>
+                    <th className="text-right py-3 px-4 text-xs font-semibold text-slate-400 w-24">Action</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-800/50">
                   {submissions.map((sub) => (
                     <tr key={sub.id} className="hover:bg-slate-800/30 transition-colors">
                       <td className="py-3 px-4">
-                        <p className="text-white font-medium text-sm">{sub.profiles?.full_name || 'N/A'}</p>
-                        <p className="text-slate-500 text-xs">{sub.profiles?.email || ''}</p>
+                        <p className="text-white font-medium text-sm truncate">{sub.profiles?.full_name || 'N/A'}</p>
+                        <p className="text-slate-500 text-xs truncate">{sub.profiles?.email || ''}</p>
                       </td>
                       <td className="py-3 px-4">
-                        <span className="text-slate-300 text-sm">{sub.certificate_title || '—'}</span>
+                        <span className="text-slate-300 text-sm block truncate">{sub.certificate_title || '—'}</span>
                       </td>
                       <td className="py-3 px-4">
-                        <div className="flex items-center gap-2">
-                          <span className="text-slate-300 text-sm">{sub.assessments?.title || 'Évaluation'}</span>
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="text-slate-300 text-sm truncate">{sub.assessments?.title || 'Évaluation'}</span>
                           {getAssessmentTypeBadge(sub.assessments?.type)}
                         </div>
                       </td>
@@ -134,7 +134,8 @@ export function GradingTable({ submissions, loading }: GradingTableProps) {
                           )}
                         >
                           <Edit3 className="w-3.5 h-3.5" />
-                          {sub.grade !== null ? 'Modifier' : 'Corriger'}
+                          <span className="hidden lg:inline">{sub.grade !== null ? 'Modifier' : 'Corriger'}</span>
+                          <span className="lg:hidden">{sub.grade !== null ? 'Modif.' : 'Corr.'}</span>
                         </button>
                       </td>
                     </tr>
