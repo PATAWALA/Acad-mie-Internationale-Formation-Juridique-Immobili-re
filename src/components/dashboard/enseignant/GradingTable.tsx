@@ -41,6 +41,13 @@ export function GradingTable({ submissions, loading }: GradingTableProps) {
     );
   };
 
+  // Helper pour afficher le type d'évaluation
+  const getAssessmentTypeBadge = (type?: string) => {
+    if (type === 'FINAL') return <span className="text-xs px-2 py-0.5 bg-violet-500/10 text-violet-400 rounded-full">Final</span>;
+    if (type === 'EXAM') return <span className="text-xs px-2 py-0.5 bg-blue-500/10 text-blue-400 rounded-full">Module</span>;
+    return null;
+  };
+
   if (loading) {
     return (
       <div className="space-y-4">
@@ -76,6 +83,7 @@ export function GradingTable({ submissions, loading }: GradingTableProps) {
               <thead>
                 <tr className="border-b border-slate-800 bg-slate-900/80">
                   <th className="text-left py-3 px-4 text-xs font-semibold text-slate-400">Étudiant</th>
+                  <th className="text-left py-3 px-4 text-xs font-semibold text-slate-400">Formation</th>
                   <th className="text-left py-3 px-4 text-xs font-semibold text-slate-400">Évaluation</th>
                   <th className="text-center py-3 px-4 text-xs font-semibold text-slate-400">Rendu</th>
                   <th className="text-center py-3 px-4 text-xs font-semibold text-slate-400">Note</th>
@@ -91,7 +99,13 @@ export function GradingTable({ submissions, loading }: GradingTableProps) {
                       <p className="text-slate-500 text-xs">{sub.profiles?.email || ''}</p>
                     </td>
                     <td className="py-3 px-4">
-                      <span className="text-slate-300 text-sm">{sub.assessments?.title || 'Évaluation'}</span>
+                      <span className="text-slate-300 text-sm">{sub.certificate_title || '—'}</span>
+                    </td>
+                    <td className="py-3 px-4">
+                      <div className="flex items-center gap-2">
+                        <span className="text-slate-300 text-sm">{sub.assessments?.title || 'Évaluation'}</span>
+                        {getAssessmentTypeBadge(sub.assessments?.type)}
+                      </div>
                     </td>
                     <td className="py-3 px-4 text-center">
                       <SubmissionViewer submissionUrl={sub.submission_url} />
@@ -134,11 +148,11 @@ export function GradingTable({ submissions, loading }: GradingTableProps) {
       <AnimatePresence>
         {selectedSubmission && (
           <GradeModal
-          isOpen={!!selectedSubmission}
-          onClose={() => setSelectedSubmission(null)}
-          submission={selectedSubmission}
-          onSuccess={handleSuccess}
-          passingScore={14}
+            isOpen={!!selectedSubmission}
+            onClose={() => setSelectedSubmission(null)}
+            submission={selectedSubmission}
+            onSuccess={handleSuccess}
+            passingScore={14}
           />
         )}
       </AnimatePresence>

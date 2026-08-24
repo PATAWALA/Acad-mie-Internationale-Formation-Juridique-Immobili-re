@@ -75,7 +75,12 @@ export default function EnseignantDashboardView({
           return;
         }
 
-        const { data: assessments } = await supabase.from('assessments').select('id, title').in('course_id', courseIds);
+        // Récupérer les assessments avec le type et le certificate_id via la relation course
+        const { data: assessments } = await supabase
+          .from('assessments')
+          .select('id, title, type, course_id, courses(certificate_id)')
+          .in('course_id', courseIds);
+
         const assessmentMap = new Map(assessments?.map((a: any) => [a.id, a]) || []);
         const assessmentIds = [...assessmentMap.keys()];
         if (assessmentIds.length === 0) {
@@ -106,12 +111,20 @@ export default function EnseignantDashboardView({
           .in('id', studentIds);
         const studentMap = new Map(students?.map((s: any) => [s.id, s]) || []);
 
+        // Map des titres de certificats
+        const certTitleMap = new Map(assignedCertificates.map((c) => [c.id, c.title]));
+
         // Enrichir les soumissions
-        const enrichedSubs = subs.map((s: any) => ({
-          ...s,
-          profiles: studentMap.get(s.student_id) || { full_name: 'Étudiant inconnu', email: '' },
-          assessments: assessmentMap.get(s.assessment_id) || { title: 'Évaluation' },
-        }));
+        const enrichedSubs = subs.map((s: any) => {
+          const assessment = assessmentMap.get(s.assessment_id);
+          const certificateId = assessment?.courses?.certificate_id;
+          return {
+            ...s,
+            profiles: studentMap.get(s.student_id) || { full_name: 'Étudiant inconnu', email: '' },
+            assessments: assessment || { title: 'Évaluation', type: 'EXAM' },
+            certificate_title: certTitleMap.get(certificateId) || 'Formation inconnue',
+          };
+        });
 
         setSubmissions(enrichedSubs);
         setStats({
@@ -127,7 +140,7 @@ export default function EnseignantDashboardView({
       }
     };
     load();
-  }, [certId, profile]);
+  }, [certId, profile, assignedCertificates]); // ajout de assignedCertificates dans les deps
 
   const currentCert = certId === 'all' ? null : assignedCertificates.find((c) => c.id === certId);
 
