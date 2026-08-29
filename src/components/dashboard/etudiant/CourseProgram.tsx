@@ -1119,6 +1119,12 @@ export function CourseProgram({
             ? `❌ Non validé - ${sub.grade}/20. Vous pouvez renvoyer votre travail.`
             : `⏳ Vous avez déjà soumis votre travail. En attente de correction.`}
       </p>
+      {sub.feedback && (
+        <div className="mt-2 pt-2 border-t border-slate-700/50">
+          <p className="text-xs text-slate-400 font-medium mb-1">📝 Feedback du formateur :</p>
+          <p className="text-sm text-slate-300 whitespace-pre-wrap">{sub.feedback}</p>
+        </div>
+      )}
     </div>
     {sub.status !== 'PASSED' && (
       <button
