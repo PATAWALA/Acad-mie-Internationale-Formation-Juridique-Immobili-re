@@ -14,9 +14,10 @@ interface GradingTableProps {
   submissions: any[];
   loading?: boolean;
   onUpdateSubmission: (submissionId: number, grade: number, status: string) => void;
+  readOnly?: boolean; // true pour la vue "Corrigées"
 }
 
-export function GradingTable({ submissions, loading, onUpdateSubmission }: GradingTableProps) {
+export function GradingTable({ submissions, loading, onUpdateSubmission, readOnly = false }: GradingTableProps) {
   const [selectedSubmission, setSelectedSubmission] = useState<any>(null);
 
   const handleSuccess = (grade: number, status: string) => {
@@ -69,13 +70,15 @@ export function GradingTable({ submissions, loading, onUpdateSubmission }: Gradi
     <div className="space-y-4">
       <h2 className="text-lg font-semibold text-white flex items-center gap-2">
         <FileSearch className="w-5 h-5 text-violet-400" />
-        Soumissions à corriger
+        {readOnly ? 'Copies validées' : 'Soumissions à corriger'}
       </h2>
 
       {submissions.length === 0 ? (
         <div className="text-center py-16 bg-slate-900/50 border border-slate-800 rounded-xl">
           <FileText className="w-12 h-12 text-slate-600 mx-auto mb-3" />
-          <p className="text-slate-400">Aucun devoir soumis pour le moment.</p>
+          <p className="text-slate-400">
+            {readOnly ? 'Aucune copie validée pour le moment.' : 'Aucun devoir soumis pour le moment.'}
+          </p>
         </div>
       ) : (
         <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
@@ -110,7 +113,7 @@ export function GradingTable({ submissions, loading, onUpdateSubmission }: Gradi
                 </div>
                 <div className="text-right">
                   {sub.grade !== null ? (
-                    <span className={cn("font-bold text-lg", sub.grade >= 10 ? "text-green-400" : "text-red-400")}>
+                    <span className={cn("font-bold text-lg", sub.grade >= 14 ? "text-green-400" : "text-red-400")}>
                       {sub.grade}/20
                     </span>
                   ) : (
@@ -119,27 +122,29 @@ export function GradingTable({ submissions, loading, onUpdateSubmission }: Gradi
                 </div>
               </div>
 
-              {/* Bouton corriger */}
-              <button
-                onClick={() => setSelectedSubmission(sub)}
-                className={cn(
-                  "w-full flex items-center justify-center gap-2 py-2 rounded-lg text-xs font-medium transition-colors",
-                  sub.grade !== null
-                    ? "bg-slate-800 text-slate-300 hover:bg-slate-700"
-                    : "bg-violet-500/10 text-violet-400 hover:bg-violet-500/20 border border-violet-500/20"
-                )}
-              >
-                <Edit3 className="w-3.5 h-3.5" />
-                {sub.grade !== null ? 'Modifier la note' : 'Corriger cette copie'}
-              </button>
+              {/* Bouton corriger (masqué en lecture seule) */}
+              {!readOnly && (
+                <button
+                  onClick={() => setSelectedSubmission(sub)}
+                  className={cn(
+                    "w-full flex items-center justify-center gap-2 py-2 rounded-lg text-xs font-medium transition-colors",
+                    sub.grade !== null
+                      ? "bg-slate-800 text-slate-300 hover:bg-slate-700"
+                      : "bg-violet-500/10 text-violet-400 hover:bg-violet-500/20 border border-violet-500/20"
+                  )}
+                >
+                  <Edit3 className="w-3.5 h-3.5" />
+                  {sub.grade !== null ? 'Modifier la note' : 'Corriger cette copie'}
+                </button>
+              )}
             </div>
           ))}
         </div>
       )}
 
-      {/* Modal correction */}
+      {/* Modal correction (uniquement si non readOnly) */}
       <AnimatePresence>
-        {selectedSubmission && (
+        {selectedSubmission && !readOnly && (
           <GradeModal
             isOpen={!!selectedSubmission}
             onClose={() => setSelectedSubmission(null)}

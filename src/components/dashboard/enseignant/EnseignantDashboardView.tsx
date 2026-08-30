@@ -37,13 +37,15 @@ export default function EnseignantDashboardView({
 }: Props) {
   const supabase = createClientComponent();
   const [stats, setStats] = useState({ pending: 0, graded: 0, totalAssignments: 0 });
-  const [submissions, setSubmissions] = useState<any[]>([]);
+  const [pendingSubmissions, setPendingSubmissions] = useState<any[]>([]);
+  const [passedSubmissions, setPassedSubmissions] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [showCertSelector, setShowCertSelector] = useState(false);
+  const [activeTab, setActiveTab] = useState<'pending' | 'passed'>('pending');
 
   // Fonction pour mettre à jour une soumission localement après correction
   const handleUpdateSubmission = useCallback((submissionId: number, grade: number, status: string) => {
-    setSubmissions(prev =>
+    setPendingSubmissions(prev =>
       prev.map(s => (s.id === submissionId ? { ...s, grade, status } : s))
     );
   }, []);
@@ -61,7 +63,8 @@ export default function EnseignantDashboardView({
 
         const allCertIds = teacherCerts?.map((t) => t.certificate_id) || [];
         if (allCertIds.length === 0) {
-          setSubmissions([]);
+          setPendingSubmissions([]);
+          setPassedSubmissions([]);
           setStats({ pending: 0, graded: 0, totalAssignments: 0 });
           setLoading(false);
           return;
@@ -70,7 +73,8 @@ export default function EnseignantDashboardView({
         // 2. Déterminer les certificats cibles selon la sélection (all ou un seul)
         const targetCertIds = certId === 'all' ? allCertIds : allCertIds.filter((id) => id === certId);
         if (targetCertIds.length === 0) {
-          setSubmissions([]);
+          setPendingSubmissions([]);
+          setPassedSubmissions([]);
           setStats({ pending: 0, graded: 0, totalAssignments: 0 });
           setLoading(false);
           return;
@@ -90,7 +94,8 @@ export default function EnseignantDashboardView({
           .in('certificate_id', targetCertIds);
         const courseIds = courses?.map((c) => c.id) || [];
         if (courseIds.length === 0) {
-          setSubmissions([]);
+          setPendingSubmissions([]);
+          setPassedSubmissions([]);
           setStats({ pending: 0, graded: 0, totalAssignments: targetCertIds.length });
           setLoading(false);
           return;
@@ -105,7 +110,8 @@ export default function EnseignantDashboardView({
         const assessmentMap = new Map(assessments?.map((a: any) => [a.id, a]) || []);
         const assessmentIds = [...assessmentMap.keys()];
         if (assessmentIds.length === 0) {
-          setSubmissions([]);
+          setPendingSubmissions([]);
+          setPassedSubmissions([]);
           setStats({ pending: 0, graded: 0, totalAssignments: targetCertIds.length });
           setLoading(false);
           return;
@@ -119,7 +125,8 @@ export default function EnseignantDashboardView({
           .order('created_at', { ascending: false });
 
         if (!subs || subs.length === 0) {
-          setSubmissions([]);
+          setPendingSubmissions([]);
+          setPassedSubmissions([]);
           setStats({ pending: 0, graded: 0, totalAssignments: targetCertIds.length });
           setLoading(false);
           return;
@@ -145,28 +152,34 @@ export default function EnseignantDashboardView({
           };
         });
 
-        // 9. Filtrer : soumission la plus récente par étudiant/examen, exclure PASSED
+        // 9. Filtrer : soumission la plus récente par étudiant/examen
         const sortedSubs = enrichedSubs.sort(
           (a: any, b: any) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
         );
         const latestSubmissions = new Map<string, any>();
         sortedSubs.forEach((s: any) => {
           const key = `${s.student_id}_${s.assessment_id}`;
-          if (!latestSubmissions.has(key) && s.status !== 'PASSED') {
+          if (!latestSubmissions.has(key)) {
             latestSubmissions.set(key, s);
           }
         });
-        const filteredSubs = Array.from(latestSubmissions.values());
+        const allLatest = Array.from(latestSubmissions.values());
 
-        setSubmissions(filteredSubs);
+        // 10. Séparer en deux listes
+        const pending = allLatest.filter((s: any) => s.status !== 'PASSED');
+        const passed = allLatest.filter((s: any) => s.status === 'PASSED');
+
+        setPendingSubmissions(pending);
+        setPassedSubmissions(passed);
         setStats({
-          pending: filteredSubs.filter((s: any) => s.status === 'PENDING').length,
-          graded: filteredSubs.filter((s: any) => s.status !== 'PENDING').length,
+          pending: pending.length,
+          graded: passed.length,
           totalAssignments: targetCertIds.length,
         });
       } catch (err) {
         console.error(err);
-        setSubmissions([]);
+        setPendingSubmissions([]);
+        setPassedSubmissions([]);
       } finally {
         setLoading(false);
       }
@@ -272,13 +285,45 @@ export default function EnseignantDashboardView({
         })}
       </div>
 
-      {/* Tableau / Cartes */}
+      {/* Onglets */}
+      <div className="flex gap-2">
+        <button
+          onClick={() => setActiveTab('pending')}
+          className={cn(
+            "px-4 py-2 rounded-lg text-sm font-medium transition-colors",
+            activeTab === 'pending' ? "bg-blue-500 text-white" : "bg-slate-800 text-slate-400 hover:text-white"
+          )}
+        >
+          À corriger ({pendingSubmissions.length})
+        </button>
+        <button
+          onClick={() => setActiveTab('passed')}
+          className={cn(
+            "px-4 py-2 rounded-lg text-sm font-medium transition-colors",
+            activeTab === 'passed' ? "bg-blue-500 text-white" : "bg-slate-800 text-slate-400 hover:text-white"
+          )}
+        >
+          Corrigées ({passedSubmissions.length})
+        </button>
+      </div>
+
+      {/* Contenu selon l'onglet */}
       <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.2 }}>
-        <GradingTable
-          submissions={submissions}
-          loading={loading}
-          onUpdateSubmission={handleUpdateSubmission}
-        />
+        {activeTab === 'pending' ? (
+          <GradingTable
+            submissions={pendingSubmissions}
+            loading={loading}
+            onUpdateSubmission={handleUpdateSubmission}
+            readOnly={false}
+          />
+        ) : (
+          <GradingTable
+            submissions={passedSubmissions}
+            loading={loading}
+            onUpdateSubmission={handleUpdateSubmission}
+            readOnly={true}
+          />
+        )}
       </motion.div>
     </div>
   );
