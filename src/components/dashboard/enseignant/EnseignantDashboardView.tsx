@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { createClientComponent } from '@/lib/supabase/client';
 import { GradingTable } from '@/components/dashboard/enseignant/GradingTable';
@@ -40,6 +40,13 @@ export default function EnseignantDashboardView({
   const [submissions, setSubmissions] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [showCertSelector, setShowCertSelector] = useState(false);
+
+  // Fonction pour mettre à jour une soumission localement après correction
+  const handleUpdateSubmission = useCallback((submissionId: number, grade: number, status: string) => {
+    setSubmissions(prev =>
+      prev.map(s => (s.id === submissionId ? { ...s, grade, status } : s))
+    );
+  }, []);
 
   useEffect(() => {
     if (!profile) return;
@@ -126,10 +133,29 @@ export default function EnseignantDashboardView({
           };
         });
 
-        setSubmissions(enrichedSubs);
+        // 🔥 1. Trier par date décroissante pour prendre la plus récente
+        const sortedSubs = enrichedSubs.sort(
+          (a: any, b: any) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
+        );
+
+        // 🔥 2. Ne garder que la soumission la plus récente par étudiant et examen,
+        //    et exclure celles dont le statut est PASSED (note >= 14)
+        const latestSubmissions = new Map<string, any>();
+        sortedSubs.forEach((s: any) => {
+          const key = `${s.student_id}_${s.assessment_id}`;
+          if (!latestSubmissions.has(key) && s.status !== 'PASSED') {
+            latestSubmissions.set(key, s);
+          }
+        });
+        const filteredSubs = Array.from(latestSubmissions.values());
+
+        // Mettre à jour l'état avec les soumissions filtrées
+        setSubmissions(filteredSubs);
+
+        // Statistiques basées sur les soumissions filtrées
         setStats({
-          pending: enrichedSubs.filter((s: any) => s.status === 'PENDING').length,
-          graded: enrichedSubs.filter((s: any) => s.status !== 'PENDING').length,
+          pending: filteredSubs.filter((s: any) => s.status === 'PENDING').length,
+          graded: filteredSubs.filter((s: any) => s.status !== 'PENDING').length,
           totalAssignments: targetCertIds.length,
         });
       } catch (err) {
@@ -140,7 +166,7 @@ export default function EnseignantDashboardView({
       }
     };
     load();
-  }, [certId, profile, assignedCertificates]); // ajout de assignedCertificates dans les deps
+  }, [certId, profile, assignedCertificates]);
 
   const currentCert = certId === 'all' ? null : assignedCertificates.find((c) => c.id === certId);
 
@@ -240,9 +266,13 @@ export default function EnseignantDashboardView({
         })}
       </div>
 
-      {/* Tableau */}
+      {/* Tableau / Cartes */}
       <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.2 }}>
-        <GradingTable submissions={submissions} loading={loading} />
+        <GradingTable
+          submissions={submissions}
+          loading={loading}
+          onUpdateSubmission={handleUpdateSubmission}
+        />
       </motion.div>
     </div>
   );

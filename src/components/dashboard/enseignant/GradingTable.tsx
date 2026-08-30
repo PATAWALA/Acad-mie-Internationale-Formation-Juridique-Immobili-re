@@ -1,7 +1,6 @@
 'use client';
 
 import { useState } from 'react';
-import { useRouter } from 'next/navigation';
 import { AnimatePresence } from 'framer-motion';
 import { GradeModal } from './GradeModal';
 import SubmissionViewer from './SubmissionViewer';
@@ -14,15 +13,17 @@ import {
 interface GradingTableProps {
   submissions: any[];
   loading?: boolean;
+  onUpdateSubmission: (submissionId: number, grade: number, status: string) => void;
 }
 
-export function GradingTable({ submissions, loading }: GradingTableProps) {
-  const router = useRouter();
+export function GradingTable({ submissions, loading, onUpdateSubmission }: GradingTableProps) {
   const [selectedSubmission, setSelectedSubmission] = useState<any>(null);
 
-  const handleSuccess = () => {
+  const handleSuccess = (grade: number, status: string) => {
+    if (selectedSubmission) {
+      onUpdateSubmission(selectedSubmission.id, grade, status);
+    }
     setSelectedSubmission(null);
-    router.refresh();
   };
 
   const getStatusBadge = (status: string) => {

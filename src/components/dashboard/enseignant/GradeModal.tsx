@@ -20,11 +20,11 @@ interface GradeModalProps {
   isOpen: boolean;
   onClose: () => void;
   submission: any;
-  onSuccess: (grade: number, status: string) => void; // 🆕 signature
-  passingScore?: number; // nouveau
+  onSuccess: (grade: number, status: string) => void;
+  passingScore?: number;
 }
 
-export function GradeModal({ isOpen, onClose, submission, onSuccess,passingScore = 10 }: GradeModalProps) {
+export function GradeModal({ isOpen, onClose, submission, onSuccess, passingScore = 10 }: GradeModalProps) {
   const supabase = createClientComponent();
   const [grade, setGrade] = useState<number | ''>(submission?.grade ?? '');
   const [feedback, setFeedback] = useState<string>(submission?.feedback ?? '');
@@ -34,47 +34,54 @@ export function GradeModal({ isOpen, onClose, submission, onSuccess,passingScore
   if (!isOpen || !submission) return null;
 
   const handleSubmit = async (e: React.FormEvent) => {
-  e.preventDefault();
-  
-  if (grade === '' || Number(grade) < 0 || Number(grade) > 20) {
-    setError('Veuillez saisir une note valide entre 0 et 20.');
-    return;
-  }
+    e.preventDefault();
 
-  setLoading(true);
-  setError('');
+    if (grade === '' || Number(grade) < 0 || Number(grade) > 20) {
+      setError('Veuillez saisir une note valide entre 0 et 20.');
+      return;
+    }
 
-  const numGrade = Number(grade);
-  const status = numGrade >= passingScore ? 'PASSED' : 'FAILED';
+    const numGrade = Number(grade);
 
-  const { error: updateError } = await supabase
-    .from('submissions')
-    .update({
-      grade: numGrade,
-      feedback: feedback,
-      status: status,
-      graded_at: new Date().toISOString(),
-    })
-    .eq('id', submission.id);
+    // 🛑 Confirmation pour note 0
+    if (numGrade === 0) {
+      const confirmZero = confirm('La note est de 0/20. Voulez-vous vraiment enregistrer cette note ?');
+      if (!confirmZero) return;
+    }
 
-  if (updateError) {
-    setError('Erreur lors de l\'enregistrement : ' + updateError.message);
+    setLoading(true);
+    setError('');
+
+    const status = numGrade >= passingScore ? 'PASSED' : 'FAILED';
+
+    const { error: updateError } = await supabase
+      .from('submissions')
+      .update({
+        grade: numGrade,
+        feedback: feedback,
+        status: status,
+        graded_at: new Date().toISOString(),
+      })
+      .eq('id', submission.id);
+
+    if (updateError) {
+      setError('Erreur lors de l\'enregistrement : ' + updateError.message);
+      setLoading(false);
+      return;
+    }
+
+    // 📧 Envoyer un e-mail à l'étudiant avec son résultat
+    await fetch('/api/send-grading-email', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ submissionId: submission.id }),
+    });
+
     setLoading(false);
-    return;
-  }
-
-  // 📧 Envoyer un e-mail à l'étudiant avec son résultat
-  await fetch('/api/send-grading-email', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ submissionId: submission.id }),
-  });
-
-  setLoading(false);
-  // 🆕 Passer grade et status au parent
-  onSuccess(numGrade, status);
-  onClose();
-};
+    // Passer grade et status au parent
+    onSuccess(numGrade, status);
+    onClose();
+  };
 
   const predictedStatus = grade !== '' ? (Number(grade) >= passingScore ? 'PASSED' : 'FAILED') : null;
 
@@ -200,7 +207,7 @@ export function GradeModal({ isOpen, onClose, submission, onSuccess,passingScore
                   <motion.p initial={{ opacity: 0, y: -5 }} animate={{ opacity: 1, y: 0 }}
                     className={cn("text-xs flex items-center gap-1.5", predictedStatus === 'PASSED' ? "text-green-400" : "text-red-400")}>
                     <span className={cn("w-1.5 h-1.5 rounded-full", predictedStatus === 'PASSED' ? "bg-green-400" : "bg-red-400")} />
-                    Statut : {predictedStatus === 'PASSED' ? 'Réussite (≥ 10/20)' : 'Échec (< 10/20)'}
+                    Statut : {predictedStatus === 'PASSED' ? `Réussite (≥ ${passingScore}/20)` : `Échec (< ${passingScore}/20)`}
                   </motion.p>
                 )}
               </div>
