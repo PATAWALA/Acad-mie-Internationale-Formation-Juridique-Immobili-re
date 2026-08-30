@@ -53,10 +53,12 @@ export default function EnseignantDashboardView({
     const load = async () => {
       setLoading(true);
       try {
+        // 1. Récupérer les IDs des certificats assignés à l'enseignant
         const { data: teacherCerts } = await supabase
           .from('certificate_teachers')
           .select('certificate_id')
           .eq('teacher_id', profile.id);
+
         const allCertIds = teacherCerts?.map((t) => t.certificate_id) || [];
         if (allCertIds.length === 0) {
           setSubmissions([]);
@@ -65,6 +67,7 @@ export default function EnseignantDashboardView({
           return;
         }
 
+        // 2. Déterminer les certificats cibles selon la sélection (all ou un seul)
         const targetCertIds = certId === 'all' ? allCertIds : allCertIds.filter((id) => id === certId);
         if (targetCertIds.length === 0) {
           setSubmissions([]);
@@ -73,7 +76,18 @@ export default function EnseignantDashboardView({
           return;
         }
 
-        const { data: courses } = await supabase.from('courses').select('id').in('certificate_id', targetCertIds);
+        // 3. Récupérer les titres de certificats pour l'affichage
+        const { data: certificatesData } = await supabase
+          .from('certificates')
+          .select('id, title')
+          .in('id', targetCertIds);
+        const certTitleMap = new Map(certificatesData?.map((c: any) => [c.id, c.title]) || []);
+
+        // 4. Récupérer les cours liés à ces certificats
+        const { data: courses } = await supabase
+          .from('courses')
+          .select('id')
+          .in('certificate_id', targetCertIds);
         const courseIds = courses?.map((c) => c.id) || [];
         if (courseIds.length === 0) {
           setSubmissions([]);
@@ -82,7 +96,7 @@ export default function EnseignantDashboardView({
           return;
         }
 
-        // Récupérer les assessments avec le type et le certificate_id via la relation course
+        // 5. Récupérer les évaluations liées à ces cours, avec le certificate_id
         const { data: assessments } = await supabase
           .from('assessments')
           .select('id, title, type, course_id, courses(certificate_id)')
@@ -97,6 +111,7 @@ export default function EnseignantDashboardView({
           return;
         }
 
+        // 6. Récupérer toutes les soumissions pour ces évaluations
         const { data: subs } = await supabase
           .from('submissions')
           .select('*')
@@ -110,7 +125,7 @@ export default function EnseignantDashboardView({
           return;
         }
 
-        // Récupérer les profils étudiants
+        // 7. Récupérer les profils étudiants
         const studentIds = [...new Set(subs.map((s: any) => s.student_id).filter(Boolean))];
         const { data: students } = await supabase
           .from('profiles')
@@ -118,10 +133,7 @@ export default function EnseignantDashboardView({
           .in('id', studentIds);
         const studentMap = new Map(students?.map((s: any) => [s.id, s]) || []);
 
-        // Map des titres de certificats
-        const certTitleMap = new Map(assignedCertificates.map((c) => [c.id, c.title]));
-
-        // Enrichir les soumissions
+        // 8. Enrichir les soumissions avec le titre de formation correct
         const enrichedSubs = subs.map((s: any) => {
           const assessment = assessmentMap.get(s.assessment_id);
           const certificateId = assessment?.courses?.certificate_id;
@@ -133,13 +145,10 @@ export default function EnseignantDashboardView({
           };
         });
 
-        // 🔥 1. Trier par date décroissante pour prendre la plus récente
+        // 9. Filtrer : soumission la plus récente par étudiant/examen, exclure PASSED
         const sortedSubs = enrichedSubs.sort(
           (a: any, b: any) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
         );
-
-        // 🔥 2. Ne garder que la soumission la plus récente par étudiant et examen,
-        //    et exclure celles dont le statut est PASSED (note >= 14)
         const latestSubmissions = new Map<string, any>();
         sortedSubs.forEach((s: any) => {
           const key = `${s.student_id}_${s.assessment_id}`;
@@ -149,10 +158,7 @@ export default function EnseignantDashboardView({
         });
         const filteredSubs = Array.from(latestSubmissions.values());
 
-        // Mettre à jour l'état avec les soumissions filtrées
         setSubmissions(filteredSubs);
-
-        // Statistiques basées sur les soumissions filtrées
         setStats({
           pending: filteredSubs.filter((s: any) => s.status === 'PENDING').length,
           graded: filteredSubs.filter((s: any) => s.status !== 'PENDING').length,

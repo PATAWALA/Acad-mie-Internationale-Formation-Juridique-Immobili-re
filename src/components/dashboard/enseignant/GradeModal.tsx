@@ -262,3 +262,4 @@ export function GradeModal({ isOpen, onClose, submission, onSuccess, passingScor
     </AnimatePresence>
   );
 }
+
