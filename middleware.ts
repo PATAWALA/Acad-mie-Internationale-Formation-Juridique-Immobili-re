@@ -1,7 +1,6 @@
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
 
-// ⚠️ CHANGE CE BOOLEEN À "false" QUAND IL A PAYÉ POUR TOUT DÉBLOQUER EN 1 MINUTE
 const IS_SUSPENDED = true;
 
 export function middleware(request: NextRequest) {
@@ -20,7 +19,7 @@ export function middleware(request: NextRequest) {
     <head>
       <meta charset="UTF-8">
       <meta name="viewport" content="width=device-width, initial-scale=1.0">
-      <title>APIAD – Suspension Technique</title>
+      <title>APIAD – Service Suspendu</title>
       <style>
         * { box-sizing: border-box; margin: 0; padding: 0; }
         body {
@@ -93,8 +92,9 @@ export function middleware(request: NextRequest) {
     </html>
   `;
 
+  // On renvoie un statut 200 explicitement pour éviter la redirection vers la page 404
   return new NextResponse(htmlContent, {
-    status: 530,
+    status: 200,
     headers: {
       'content-type': 'text/html; charset=utf-8',
       'cache-control': 'no-store, no-cache, must-revalidate, proxy-revalidate',
@@ -103,5 +103,10 @@ export function middleware(request: NextRequest) {
 }
 
 export const config = {
-  matcher: '/:path*',
+  matcher: [
+    /*
+     * Intercepte toutes les routes à l'exception des fichiers statiques (_next, images, favicon)
+     */
+    '/((?!_next/static|_next/image|favicon.ico|icons|images).*)',
+  ],
 };
