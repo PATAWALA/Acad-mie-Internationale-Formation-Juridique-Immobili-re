@@ -2,7 +2,7 @@ import { Resend } from 'resend';
 
 const resend = new Resend(process.env.RESEND_API_KEY);
 const platformBaseUrl = process.env.NEXT_PUBLIC_SITE_URL || 'https://www.apiad-lobe.com';
-const loginUrl = `${platformBaseUrl}`;
+const loginUrl = `${platformBaseUrl}/login`;
 
 // ============================================================
 // E-mail de nouvelle soumission (pour les formateurs)
