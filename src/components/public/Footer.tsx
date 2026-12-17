@@ -87,7 +87,14 @@ export default function Footer() {
           </p>
           <div className="flex items-center gap-2">
             <span className="text-gray-500 text-sm">Site réalisé par</span>
-            <span className="text-[#D4AF37] text-sm font-medium">M. LOBE</span>
+            <a
+              href="https://www.patawala.com/"
+              target="_blank"
+              rel="noopener"
+              className="text-[#D4AF37] text-sm font-semibold underline decoration-[#D4AF37]/40 underline-offset-4 hover:decoration-[#D4AF37] transition-colors"
+            >
+              Abdoulaye Patawala
+            </a>
           </div>
         </div>
       </div>
